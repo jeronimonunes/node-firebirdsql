@@ -23,6 +23,9 @@
   ],
   "main": "./lib",
   "types": "./index.d.ts",
+  "scripts": {
+    "test": "node test/regressions.js"
+  },
   "licenses": [
     {
       "type": "MPL-2.0",
