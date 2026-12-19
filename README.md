@@ -23,6 +23,8 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | `Firebird.escape()` doubled backslashes, which Firebird stores literally. | Backslashes are kept as they are. |
 | The `index` given to the `row` event and the `sequentially` callback restarted at 0 every 200 rows. | It counts all rows of the query. |
 | `pool.destroy()` right after a `db.detach()` threw an uncaught exception. | It closes the pool; pending and later `pool.get()` calls receive an error. |
+| When the server could not be reached, `attach`, `create`, `attachOrCreate` and `pool` ended the process with an uncaught exception. | The error reaches the callback. |
+| After a lost connection, running queries never finished or received the answer to another request, and a failed reconnection ended the process. | Running queries receive an error, and the client keeps trying to reconnect. |
 
 ### Additions
 
@@ -79,7 +81,7 @@ Firebird.attach(options, function(err, db) {
 - `Firebird.create(options, callback)` creates a database, **overwriting** an existing one.
 - `Firebird.attachOrCreate(options, callback)` creates the database if attaching fails.
 
-If the socket closes unexpectedly, the client reconnects and emits `reconnect`.
+If an established connection is lost, running queries receive an error and the client tries to reconnect, every second after the first failure, until it succeeds (emitting `reconnect`) or `db.detach()` is called. Queries made in the meantime fail with `Connection is closed.`; they are not retried.
 
 ### Pooling
 
@@ -97,6 +99,8 @@ pool.get(function(err, db) {
 ```
 
 Call `pool.destroy()` to close all connections on shutdown.
+
+If any of the initial connections fails, the pool closes and every `pool.get()` receives that error. Create a new pool to try again.
 
 ## Queries
 

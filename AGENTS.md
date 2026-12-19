@@ -6,7 +6,7 @@ Pure JavaScript, callback-based Firebird client (fork of `node-firebird`). No ru
 
 ## Tests
 
-- `npm test` runs `test/regressions.js`, which needs no Firebird server. Tests are entries of the `tests` object; there is no framework or name filter. They fake a `Connection` with `Object.create(fb.Connection.prototype)` and a stubbed `_queueEvent`, which is the pattern to follow for new server-less tests.
+- `npm test` runs `test/regressions.js`, which needs no Firebird server. Tests are entries of the `tests` object; there is no framework or name filter. They either fake a `Connection` with `Object.create(fb.Connection.prototype)` or, for connection handling, use `withFakeServer`, a local TCP server that answers by opcode.
 - `cd test && node run.js` runs the integration suite. It must run from `test/` (it reads `image.png` relative to the cwd) and needs a server on `127.0.0.1:3050` with `SYSDBA`/`masterkey` that can create a `.fdb` file at the cwd path, so the server must see the same filesystem. Tasks run in order and share one database; to run fewer, comment out `task.push(...)` lines, keeping `test_create`.
 
 The client only speaks wire protocol version 10 and sends the password in plain form, so Firebird 3+ servers need legacy authentication enabled and wire encryption not required.
@@ -39,7 +39,8 @@ Blob columns are returned as functions that, when called, open a separate transa
 
 ### Connection lifecycle
 
-- An unexpected socket close creates a new `Connection`, reattaches the same `Database` object to it and emits `reconnect`.
+- Closing the socket fails every callback left in `_queue`. If the database was attached (`dbhandle` is set) and `_isDetach` is not, `_reconnect` creates new `Connection` objects until one attaches, moves the same `Database` to it and emits `reconnect`. Until then `db.connection` is the closed one, and detaching it stops the attempts.
+- Emit database errors with `_emitError`: `Pool.check` removes the default `error` listener, and an unhandled `error` event ends the process.
 - `exports.pool` opens all its connections up front and sets `options.isPool`, which makes `db.detach()` release the connection (emitting `detach` with `true`) instead of closing it. `Pool.check` removes all listeners from a `Database` before handing it out.
 - The connection charset is always UTF-8, and Firebird 2.5 is the minimum supported server.
 

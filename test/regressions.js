@@ -2,6 +2,7 @@
 
 var assert = require('assert');
 var Events = require('events');
+var net = require('net');
 var Readable = require('stream').Readable;
 var fb = require('../lib');
 var serialize = require('../lib/serialize.js');
@@ -26,7 +27,55 @@ function readInt64(value) {
 
 var OP_RESPONSE = 9, OP_FETCH_RESPONSE = 66, OP_OPEN_BLOB = 35, OP_GET_SEGMENT = 36,
     OP_CLOSE_BLOB = 39, OP_TRANSACTION = 29, OP_COMMIT = 30, OP_ROLLBACK = 31, OP_BATCH_SEGMENTS = 44;
+var OP_CONNECT = 1, OP_ACCEPT = 3, OP_ATTACH = 19, OP_CREATE = 20, OP_DETACH = 21, OP_CREATE_BLOB2 = 57;
 var SQL_BLOB = 520;
+var ISC_LOGIN = 335544472;
+var DROP_CONNECTION = {};
+
+var ACCEPTED = packet([OP_ACCEPT, 10, 1, 3]);
+var SUCCEEDED = packet([OP_RESPONSE, 1, 0, 0, 0, 0]);
+var LOGIN_DENIED = packet([OP_RESPONSE, 0, 0, 0, 0, 1, ISC_LOGIN, 0]);
+
+// respond(operation, connectionNumber) may return a packet or DROP_CONNECTION; the default is success
+async function withFakeServer(respond, test) {
+    var server = net.createServer();
+    var state = { connections: 0, sockets: new Set() };
+    server.on('connection', function(socket) {
+        var connectionNumber = ++state.connections;
+        state.sockets.add(socket);
+        socket.on('close', function() { state.sockets.delete(socket); });
+        socket.on('error', function() {});
+        socket.on('data', function(data) {
+            var operation = data.readInt32BE(0);
+            var answer = respond(operation, connectionNumber) || (operation === OP_CONNECT ? ACCEPTED : SUCCEEDED);
+            if (answer === DROP_CONNECTION) socket.destroy();
+            else socket.write(answer);
+        });
+    });
+    await new Promise(function(resolve) { server.listen(0, '127.0.0.1', resolve); });
+    try {
+        await test({ port: server.address().port, database: 'test.fdb' }, state);
+    } finally {
+        state.sockets.forEach(function(socket) { socket.destroy(); });
+        await new Promise(function(resolve) { server.close(resolve); });
+    }
+}
+
+async function optionsOfRefusedPort() {
+    var refused;
+    await withFakeServer(function() {}, function(options) { refused = options; });
+    return refused;
+}
+
+function promised(start) {
+    return new Promise(function(resolve, reject) {
+        start(function(err, result) { err ? reject(err) : resolve(result); });
+    });
+}
+
+function eventOf(emitter, name) {
+    return new Promise(function(resolve) { emitter.once(name, resolve); });
+}
 
 function connectionWithFakeSocket() {
     var connection = Object.create(fb.Connection.prototype);
@@ -160,6 +209,78 @@ var tests = {
         var late = await new Promise(function(resolve) { pool.get(resolve); });
         assert.strictEqual(late.message, 'Pool is destroyed.');
         pool.destroy();
+    },
+    'a refused connection is reported to the callback': async function() {
+        var options = await optionsOfRefusedPort();
+        for (var method of ['attach', 'create', 'attachOrCreate'])
+            await assert.rejects(promised(function(callback) { fb[method](options, callback); }), { code: 'ECONNREFUSED' }, method);
+    },
+    'a pool that cannot connect reports the error to everyone waiting': async function() {
+        var options = await optionsOfRefusedPort();
+        var pool;
+        var opened = promised(function(callback) { pool = fb.pool(2, options, callback); });
+        var waiting = promised(function(callback) { pool.get(callback); });
+        await Promise.all([assert.rejects(opened, { code: 'ECONNREFUSED' }), assert.rejects(waiting, { code: 'ECONNREFUSED' })]);
+        await assert.rejects(promised(function(callback) { pool.get(callback); }), { code: 'ECONNREFUSED' });
+    },
+    'a denied login closes the connection and does not reconnect': async function() {
+        for (var method of ['attach', 'create', 'attachOrCreate']) {
+            await withFakeServer(function(operation) {
+                if (operation === OP_ATTACH || operation === OP_CREATE) return LOGIN_DENIED;
+            }, async function(options, server) {
+                await assert.rejects(promised(function(callback) { fb[method](options, callback); }), /user name and password/);
+                for (var socket of server.sockets) await eventOf(socket, 'close');
+                await new Promise(setImmediate);
+                assert.strictEqual(server.connections, 1, method);
+            });
+        }
+    },
+    'a lost connection fails the running query and reconnects, retrying when refused': async function() {
+        await withFakeServer(function(operation, connectionNumber) {
+            if (operation === OP_TRANSACTION && connectionNumber === 1) return DROP_CONNECTION;
+            if (operation === OP_ATTACH && connectionNumber === 2) return LOGIN_DENIED;
+        }, async function(options, server) {
+            var db = await promised(function(callback) { fb.attach(options, callback); });
+            db.removeAllListeners('error');
+            var reconnected = eventOf(db, 'reconnect');
+            await assert.rejects(promised(function(callback) { db.query('SELECT 1', callback); }));
+            await assert.rejects(promised(function(callback) { db.query('SELECT 1', callback); }), /Connection is closed/);
+            await reconnected;
+            assert.strictEqual(server.connections, 3);
+            await promised(function(callback) { db.startTransaction(callback); });
+            await promised(function(callback) { db.detach(callback); });
+        });
+    },
+    'detaching a lost connection stops reconnecting': async function() {
+        await withFakeServer(function(operation) {
+            if (operation === OP_TRANSACTION) return DROP_CONNECTION;
+        }, async function(options, server) {
+            var db = await promised(function(callback) { fb.attach(options, callback); });
+            await assert.rejects(promised(function(callback) { db.query('SELECT 1', callback); }));
+            await promised(function(callback) { db.detach(callback); });
+            await new Promise(setImmediate);
+            assert.strictEqual(server.connections, 1);
+        });
+    },
+    'a detach waiting for a query finishes when the connection is lost': async function() {
+        await withFakeServer(function(operation) {
+            if (operation === OP_TRANSACTION) return DROP_CONNECTION;
+        }, async function(options) {
+            var db = await promised(function(callback) { fb.attach(options, callback); });
+            var query = promised(function(callback) { db.query('SELECT 1', callback); });
+            var detached = promised(function(callback) { db.detach(callback); });
+            await assert.rejects(query);
+            await detached;
+        });
+    },
+    'a failed blob creation is reported to the query': function() {
+        var connection = connectionWithScriptedServer(function(operation) {
+            if (operation === OP_CREATE_BLOB2) return new Error('blob failure');
+        });
+        var errors = [];
+        var statement = { handle: 1, input: [{ type: SQL_BLOB }, { type: SQL_BLOB }] };
+        connection.executeStatement({ handle: 1 }, statement, ['a', 'b'], function(err) { errors.push(err.message); });
+        assert.deepStrictEqual(errors, ['blob failure']);
     },
     'rows are delivered once wherever the response is split': function() {
         var data = packet([OP_FETCH_RESPONSE, 0, 1, 10, OP_FETCH_RESPONSE, 0, 1, 20, OP_FETCH_RESPONSE, 100, 0]);
