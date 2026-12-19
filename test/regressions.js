@@ -128,8 +128,31 @@ function connectionWithScriptedServer(respond) {
     return connection;
 }
 
-function writeBlob(value, done) {
+function connectionWithAsyncServer() {
     var connection = connectionWithScriptedServer();
+    var respond = connection._queueEvent;
+    connection._queueEvent = function(callback) {
+        respond.call(connection, callback && function(err, result) {
+            setImmediate(callback, err, Object.assign(callback.response || {}, result));
+        });
+    };
+    return connection;
+}
+
+// Delivers chunks even while paused
+function eagerStream(chunks, failure) {
+    var remaining = chunks.slice();
+    return new Readable({
+        read: function() {
+            if (remaining.length) this.push(remaining.shift());
+            else if (failure) this.destroy(failure);
+            else this.push(null);
+        }
+    });
+}
+
+function writeBlob(value, done, connection) {
+    connection = connection || connectionWithScriptedServer();
     var statement = { handle: 1, input: [{ type: SQL_BLOB }] };
     connection.executeStatement({ handle: 1 }, statement, [value], function(err) {
         done(err, Buffer.concat(connection.written).toString('utf8'));
@@ -415,6 +438,95 @@ var tests = {
                 }
             });
         });
+    },
+    'blob parameters accept streams of strings': async function() {
+        var written = await new Promise(function(resolve, reject) {
+            writeBlob(Readable.from(['olá ', 'mundo']), function(err, text) { err ? reject(err) : resolve(text); });
+        });
+        assert.strictEqual(written, 'olá mundo');
+    },
+    'a stream that fails is reported to the callback': async function() {
+        function failingAfterOneChunk() {
+            var chunks = 0;
+            return new Readable({ read: function() { chunks++ ? this.destroy(new Error('disk failure')) : this.push('chunk'); } });
+        }
+        function closedEarly() {
+            var stream = new Readable({ read: function() {} });
+            setImmediate(function() { stream.destroy(); });
+            return stream;
+        }
+        async function alreadyRead() {
+            var stream = Readable.from(['x']);
+            for await (var chunk of stream) assert.ok(chunk);
+            return stream;
+        }
+        var samples = [
+            [failingAfterOneChunk(), /disk failure/],
+            [closedEarly(), /closed before its end/],
+            [await alreadyRead(), /already read or closed/],
+            [Readable.from([{ a: 1 }]), /Received an instance of Object/]
+        ];
+        for (var sample of samples) {
+            await assert.rejects(promised(function(callback) { writeBlob(sample[0], callback); }), sample[1]);
+        }
+    },
+    'chunks of a stream are written in order': async function() {
+        var chunks = ['a', 'b', 'c', 'd', 'e'].map(function(letter) { return Buffer.alloc(9000, letter); });
+        var written = await promised(function(callback) { writeBlob(eagerStream(chunks), callback, connectionWithAsyncServer()); });
+        assert.ok(written === Buffer.concat(chunks).toString());
+    },
+    'a blob is closed once even if its stream fails while writing': async function() {
+        for (var count = 1; count <= 5; count++) {
+            var connection = connectionWithAsyncServer();
+            var chunks = new Array(count).fill(Buffer.alloc(9000));
+            await assert.rejects(promised(function(callback) {
+                writeBlob(eagerStream(chunks, new Error('disk failure')), callback, connection);
+            }), /disk failure/);
+            assert.strictEqual(connection.operations.filter(function(operation) { return operation === OP_CLOSE_BLOB; }).length, 1);
+        }
+    },
+    'a request waiting in the socket is not changed by the next one': function() {
+        var connection = connectionWithFakeSocket();
+        var waiting = [];
+        connection._socket.write = function(data) { waiting.push(data); };
+        connection.closeBlob({ handle: 7 });
+        connection.closeBlob({ handle: 9 });
+        assert.deepStrictEqual(waiting.map(function(data) { return data.readInt32BE(4); }), [7, 9]);
+    },
+    'a failed stream is only reported after every blob is closed': async function() {
+        var connection = connectionWithAsyncServer();
+        var endless = new Readable({ read: function() { this.push(Buffer.alloc(5000)); } });
+        var stalled = new Readable({ read: function() {} });
+        var failing = new Readable({ read: function() {} });
+        setTimeout(function() { failing.destroy(new Error('disk failure')); }, 20);
+        var statement = { handle: 1, input: [{ type: SQL_BLOB }, { type: SQL_BLOB }, { type: SQL_BLOB }] };
+        await assert.rejects(promised(function(callback) {
+            connection.executeStatement({ handle: 1 }, statement, [endless, stalled, failing], callback);
+        }), /disk failure/);
+        var operations = connection.operations;
+        assert.strictEqual(operations.filter(function(operation) { return operation === OP_CLOSE_BLOB; }).length, 3);
+        var operationCount = operations.length;
+        await new Promise(function(resolve) { setTimeout(resolve, 20); });
+        assert.strictEqual(operations.length, operationCount);
+        assert.ok(endless.destroyed && stalled.destroyed);
+    },
+    'a stream that fails before the query reaches it is reported to the callback': async function() {
+        var connection = connectionWithScriptedServer();
+        var transaction = await promised(function(callback) { connection.startTransaction(callback); });
+        var stream = new Readable({ read: function() {} });
+        transaction.newStatement = function(query, callback) {
+            stream.once('close', function() {
+                callback(undefined, {
+                    handle: 1, output: [], drop: function() {},
+                    execute: function(tx, params, executed) {
+                        connection.executeStatement(tx, { handle: 1, input: [{ type: SQL_BLOB }] }, params, executed);
+                    }
+                });
+            });
+            stream.destroy(Object.assign(new Error('no such file'), { code: 'ENOENT' }));
+        };
+        await assert.rejects(promised(function(callback) { transaction.query('Q', [stream], callback); }), { code: 'ENOENT' });
+        assert.deepStrictEqual(connection._pending.filter(function(name) { return name === 'executeStatement'; }), []);
     },
     'reading a blob commits its transaction before end': function() {
         var connection = connectionWithScriptedServer(function(operation) {

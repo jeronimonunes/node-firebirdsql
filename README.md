@@ -28,6 +28,8 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | `attachOrCreate` reacted to any failure to attach, such as a database in shutdown, by creating the database again, **overwriting** the existing one. | It only creates a database that does not exist. |
 | Errors while running a statement, such as a duplicate key, reached the callback as a **successful result**, and the transaction was committed instead of rolled back. | They are given as errors. |
 | A wrong number of parameters, or a value that cannot be sent, ended the process with an uncaught exception. Invalid dates were stored as another date. | The error reaches the callback, and nothing is sent. |
+| A stream that failed while being stored in a blob, such as a file that does not exist, ended the process. One already read or closed early left the query without an answer. | The error reaches the callback. |
+| Requests made at the same time could overwrite each other before being sent. | Each request is sent as it was made. |
 | `INSERT ... RETURNING` without a callback, or in `sequentially`, ended the process. | It works, and `sequentially` gives the row. |
 
 ### Additions
