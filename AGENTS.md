@@ -28,14 +28,14 @@ The client only speaks wire protocol version 10 and sends the password in plain 
 - A `Connection` method resets and fills the shared `_msg` and `_blr` buffers, then calls `_queueEvent(callback)`, which writes to the socket. Filling and queueing must happen in the same synchronous block, because any other request reuses the buffers.
 - Responses carry no request id: they are matched to callbacks by order in `_queue`. Every packet sent needs exactly one entry, even with an undefined callback.
 - Context for decoding is attached to the callback function itself: `callback.response` is the object to populate with the returned handle (`Database`, `Transaction`, `Statement`), and `callback.statement` gives the columns for a fetch.
-- `decodeResponse` has no length framing. A packet split across socket chunks makes a read throw; the `data` handler catches it, keeps the bytes and decodes the whole packet again on the next chunk. Consequently a genuine decoding bug shows up as a query that never returns, and side effects during decoding (the `row` event, `custom.on`) can repeat for rows already decoded.
+- `decodeResponse` has no length framing. A packet split across socket chunks makes a read throw; the `data` handler catches it, keeps the bytes and decodes the whole packet again on the next chunk. Consequently a genuine decoding bug shows up as a query that never returns, and decoding must have no side effects: rows are handed to the `row` event and `custom.on` by `deliverRows`, after the whole response is decoded.
 - `_pending` is separate from `_queue`: it only exists so that `detach()` can wait for outstanding work. Only some operations push to it, but every response shifts it.
 
 ### Data types
 
 Column decoding uses the `SQLVar*` classes, chosen in `describe()` from the prepare response. Parameter encoding uses the `SQLParam*` classes, chosen in `executeStatement` mostly from the JavaScript value's type, with the column type deciding for nulls, dates and blobs. Each class pairs `calcBlr` (type description) with `decode`/`encode`, and both must agree on the wire size. Every value is followed by a null-indicator int.
 
-Blob columns are returned as functions that, when called, open a separate transaction and stream the content through an `EventEmitter`.
+Blob columns are returned as functions that, when called, open a separate transaction and stream the content through an `EventEmitter`. The transaction ends before `end` is emitted, so that listeners can detach safely.
 
 ### Connection lifecycle
 

@@ -16,6 +16,10 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | All `Database` objects shared one set of event listeners: an event from one connection reached the listeners of the others, and every attach left an `error` listener behind for good. | Each `Database` has its own listeners. |
 | Looking up the text of a server error called `buffer.toString(null, ...)`, which current Node.js versions reject, so a failed query threw instead of passing the error to the callback. | The message is decoded as UTF-8 and reaches the callback. |
 | Reading a response with no content, such as an empty blob, threw an exception. | It is treated as empty. |
+| `Firebird.escape()` wrote dates with the previous month (January became `00`). | The calendar month is written. |
+| Strings and plain objects passed as blob parameters threw an exception. | Strings are stored as UTF-8 text and objects as JSON. |
+| When a response arrived split across network packets, the `row` event and the `sequentially` callback could repeat for the same rows. | Each row is delivered once. |
+| Each blob read left a transaction open until the connection closed. | The transaction is committed before `end`, or rolled back on error. |
 
 ### Additions
 
@@ -153,7 +157,7 @@ Isolation levels (the constants keep the original spelling):
 
 ### Blobs
 
-Write a blob by passing a `Buffer` or a readable stream as the parameter:
+Write a blob by passing a `Buffer`, a string (stored as UTF-8), a readable stream or a plain object (stored as JSON) as the parameter:
 
 ```js
 db.query('INSERT INTO USERS (ID, PICTURE) VALUES (?, ?)', [3, fs.createReadStream('image.jpg')], function(err) {
@@ -212,10 +216,9 @@ db.on('error', function(err) {
 
 These come from the original code and are not fixed yet:
 
-- `Firebird.escape()` writes dates with the wrong month (January becomes `00`). Pass dates as query parameters instead.
-- Strings and plain objects cannot be used as blob parameters. Convert them first, for example with `Buffer.from(text)`.
-- When a response arrives split across network packets, the `row` event and the `sequentially` callback can repeat for the same rows. The results of `query` and `execute` are not affected.
-- Each blob read opens a transaction that stays open until the connection closes.
+- The `index` given to the `row` event and the `sequentially` callback restarts at 0 every 200 rows.
+- `pool.destroy()` throws if called right after a `db.detach()`, before the pool has processed the release.
+- `Firebird.escape()` doubles backslashes, which Firebird stores literally. Use query parameters for text that may contain them.
 
 ## Development
 
