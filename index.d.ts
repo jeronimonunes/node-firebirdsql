@@ -62,6 +62,7 @@ declare namespace Firebird {
    *
    * BLOB columns accept strings (stored as UTF-8), buffers, byte arrays, readable streams and any other
    * object (stored as JSON). Date and time columns accept a `Date` or anything `new Date()` understands.
+   * Other columns also accept the `Long` objects returned for `BIGINT` columns.
    */
   type QueryValue = string | number | boolean | Date | Buffer | Uint8Array | Readable | Record<string, any> | null;
   /** One value for each placeholder. A single value does not need an array. */

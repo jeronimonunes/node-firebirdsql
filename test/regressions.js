@@ -6,6 +6,7 @@ var net = require('net');
 var Readable = require('stream').Readable;
 var fb = require('../lib');
 var serialize = require('../lib/serialize.js');
+var Long = require('../lib/long.js').Long;
 
 function attachWithoutServer() {
     var connection = Object.create(fb.Connection.prototype);
@@ -297,6 +298,60 @@ var tests = {
             await assert.rejects(query);
             await detached;
         });
+    },
+    'invalid parameters are reported to the callback before anything is sent': function() {
+        var SQL_LONG = 496, SQL_TIMESTAMP = 510;
+        var circular = {};
+        circular.self = circular;
+        [
+            [[SQL_LONG], [], /Expected parameters: 1/],
+            [[SQL_LONG], [1, 2], /Expected parameters: 1/],
+            [[SQL_LONG], undefined, /Expected parameters: 1/],
+            [[SQL_LONG], [undefined], /Invalid parameter 1: undefined/],
+            [[SQL_LONG], [{ a: 1 }], /Invalid parameter 1: unsupported type/],
+            [[SQL_TIMESTAMP], ['not a date'], /Invalid parameter 1: invalid date/],
+            [[SQL_BLOB, SQL_LONG], ['text', undefined], /Invalid parameter 2/],
+            [[SQL_BLOB], [circular], /Invalid parameter 1/],
+            [[SQL_BLOB], [function() {}], /Invalid parameter 1/]
+        ].forEach(function(sample) {
+            var connection = connectionWithScriptedServer();
+            var statement = { handle: 1, input: sample[0].map(function(type) { return { type: type }; }) };
+            var errors = [];
+            connection.executeStatement({ handle: 1 }, statement, sample[1], function(err) { errors.push(err); });
+            assert.strictEqual(errors.length, 1);
+            assert.match(errors[0].message, sample[2]);
+            assert.deepStrictEqual(connection.operations, []);
+            assert.deepStrictEqual(connection._pending, []);
+        });
+    },
+    'a Long returned by the library is accepted as a parameter': function() {
+        var connection = connectionWithScriptedServer();
+        var value = Long.fromNumber(1234567890123), sent;
+        connection._queueEvent = function() { sent = Buffer.from(connection._msg.getData()); };
+        connection.executeStatement({ handle: 1 }, { handle: 1, input: [{ type: 580 }] }, [value], function() {});
+        assert.strictEqual(sent.readBigInt64BE(sent.length - 12), 1234567890123n);
+    },
+    'an error running or fetching a statement is given as an error': async function() {
+        var connection = connectionWithScriptedServer();
+        var transaction = await promised(function(callback) { connection.startTransaction(callback); });
+        for (var failing of ['execute', 'fetchAll']) {
+            var statement = { type: 1, output: [], drop: function() {} };
+            statement.execute = function(tx, params, callback) { callback(failing === 'execute' ? new Error('failure') : undefined); };
+            statement.fetchAll = function(tx, callback) { callback(new Error('failure')); };
+            transaction.newStatement = function(query, callback) { callback(undefined, statement); };
+            await assert.rejects(promised(function(callback) { transaction.execute('Q', callback); }), /failure/);
+        }
+    },
+    'rows streamed from a RETURNING clause give no result': async function() {
+        var connection = connectionWithScriptedServer();
+        var transaction = await promised(function(callback) { connection.startTransaction(callback); });
+        var STATEMENT_WITH_SINGLE_ROW = 8;
+        var statement = { type: STATEMENT_WITH_SINGLE_ROW, output: [{}], drop: function() {} };
+        statement.execute = function(tx, params, callback) { callback(); };
+        statement.fetch = function(tx, count, callback) { callback(undefined, { data: null, fetched: true }); };
+        transaction.newStatement = function(query, callback) { callback(undefined, statement); };
+        assert.strictEqual(await promised(function(callback) { transaction.execute('Q', callback); }), null);
+        transaction.execute('Q');
     },
     'a failed blob creation is reported to the query': function() {
         var connection = connectionWithScriptedServer(function(operation) {

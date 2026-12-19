@@ -29,6 +29,7 @@ The client only speaks wire protocol version 10 and sends the password in plain 
 - Responses carry no request id: they are matched to callbacks by order in `_queue`. Every packet sent needs exactly one entry, even with an undefined callback.
 - Context for decoding is attached to the callback function itself: `callback.response` is the object to populate with the returned handle (`Database`, `Transaction`, `Statement`), and `callback.statement` gives the columns for a fetch.
 - `decodeResponse` has no length framing. A packet split across socket chunks makes a read throw; the `data` handler catches it, keeps the bytes and decodes the whole packet again on the next chunk. Consequently a genuine decoding bug shows up as a query that never returns, and decoding must have no side effects: rows are handed to the `row` event and `custom.on` by `deliverRows`, after the whole response is decoded.
+- `doCallback` is for decoded responses: it looks for an error status in them. Pass `Error` objects with `doError`, since `doCallback` would deliver them as results.
 - `_pending` is separate from `_queue`: it only exists so that `detach()` can wait for outstanding work. Only some operations push to it, but every response shifts it.
 
 ### Data types

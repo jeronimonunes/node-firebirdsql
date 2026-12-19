@@ -26,6 +26,9 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | When the server could not be reached, `attach`, `create`, `attachOrCreate` and `pool` ended the process with an uncaught exception. | The error reaches the callback. |
 | After a lost connection, running queries never finished or received the answer to another request, and a failed reconnection ended the process. | Running queries receive an error, and the client keeps trying to reconnect. |
 | `attachOrCreate` reacted to any failure to attach, such as a database in shutdown, by creating the database again, **overwriting** the existing one. | It only creates a database that does not exist. |
+| Errors while running a statement, such as a duplicate key, reached the callback as a **successful result**, and the transaction was committed instead of rolled back. | They are given as errors. |
+| A wrong number of parameters, or a value that cannot be sent, ended the process with an uncaught exception. Invalid dates were stored as another date. | The error reaches the callback, and nothing is sent. |
+| `INSERT ... RETURNING` without a callback, or in `sequentially`, ended the process. | It works, and `sequentially` gives the row. |
 
 ### Additions
 
@@ -199,7 +202,7 @@ db.query('SELECT PICTURE FROM USERS WHERE ID = ?', [3], function(err, rows) {
 
 ### Returned types
 
-- `BIGINT` columns are `Long` objects; use `toString()` for the exact value. `NUMERIC` and `DECIMAL` columns with decimal places are numbers.
+- `BIGINT` columns are `Long` objects; use `toString()` for the exact value. They can be used as query parameters. `NUMERIC` and `DECIMAL` columns with decimal places are numbers.
 - Text columns with charset `NONE` or `OCTETS` are `Buffer` objects; other text columns are strings.
 
 ## Events
