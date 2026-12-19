@@ -4,7 +4,13 @@ import { EventEmitter } from 'events';
 import { Readable } from 'stream';
 
 declare namespace Firebird {
-  type Callback<T = void> = (err: Error | null, result?: T) => void;
+  interface FirebirdError extends Error {
+    gdscodes?: number[];
+  }
+
+  type CallbackError = FirebirdError | null | undefined;
+
+  type Callback<T = void> = (err: CallbackError, result?: T) => void;
 
   interface AttachOptions {
     host?: string;
@@ -13,7 +19,7 @@ declare namespace Firebird {
     filename?: string;
     user?: string;
     password?: string;
-    role?: string;
+    role?: string | null;
     pageSize?: number;
   }
 
@@ -25,8 +31,10 @@ declare namespace Firebird {
   const ISOLATION_SERIALIZABLE: Isolation;
   const ISOLATION_READ_COMMITED_READ_ONLY: Isolation;
 
-  type QueryValue = string | number | boolean | Date | Buffer | Readable | Record<string, any> | null | undefined;
-  type QueryValues = QueryValue | ReadonlyArray<QueryValue>;
+  type QueryValue = string | number | boolean | Date | Buffer | Uint8Array | Readable | Record<string, any> | null;
+  type QueryValues = QueryValue | ReadonlyArray<QueryValue> | undefined;
+
+  type EscapableValue = string | number | boolean | Date | null | undefined;
 
   interface StatementOptions {
     asObject?: boolean;
@@ -40,17 +48,29 @@ declare namespace Firebird {
   }
   type Row = RowArray | RowObject;
 
-  interface ColumnMetadata {
-    alias: string;
+  type BlobReader = (
+    callback: (err: CallbackError, name?: string | number, emitter?: BlobEmitter) => void
+  ) => void;
+
+  interface BlobEmitter extends EventEmitter {
+    on(event: 'data', listener: (chunk: Buffer | undefined) => void): this;
+    on(event: 'end', listener: () => void): this;
+    on(event: 'error', listener: (error: FirebirdError) => void): this;
+    on(event: string | symbol, listener: (...args: any[]) => void): this;
+  }
+
+  interface ParameterMetadata {
     type: number;
-    subType?: number;
-    scale?: number;
-    length?: number;
-    relation?: string;
-    relationAlias?: string;
-    field?: string;
-    owner?: string;
-    nullable?: boolean;
+    nullable: boolean;
+    subType: number;
+    scale: number;
+    length: number;
+  }
+
+  interface ColumnMetadata extends ParameterMetadata {
+    alias: string;
+    field: string;
+    relation: string;
   }
 
   interface FetchResult<T extends Row = RowArray> {
@@ -61,7 +81,7 @@ declare namespace Firebird {
   type QueryResult<T extends Row = RowArray> = T[] | T | null | undefined;
 
   type QueryCallback<T extends Row = RowArray> = (
-    err: Error | null,
+    err: CallbackError,
     result?: QueryResult<T>,
     meta?: ColumnMetadata[],
     isSelect?: boolean
@@ -69,28 +89,28 @@ declare namespace Firebird {
 
   type SequentialHandler<T extends Row = RowObject> = (row: T, index: number) => void;
 
-  function escape(value: QueryValue): string;
+  function escape(value: EscapableValue): string;
   function attach(options: AttachOptions, callback: Callback<Database>): void;
   function create(options: AttachOptions, callback: Callback<Database>): void;
   function attachOrCreate(options: AttachOptions, callback: Callback<Database>): void;
   function pool(max: number, options: AttachOptions, callback?: Callback<Pool>): Pool;
 
-  class Pool {
+  interface Pool {
     readonly db: Database[];
-    readonly pending: Array<(err: Error | null, db?: Database) => void>;
+    readonly pending: Array<Callback<Database>>;
     isReady: boolean;
     readonly isDestroyed: boolean;
+    readonly closeError: FirebirdError | null;
     get(callback: Callback<Database>): this;
     check(): this;
     detach(): this;
     destroy(): this;
   }
 
-  class Database extends EventEmitter {
-    constructor(connection: Connection);
+  interface Database extends EventEmitter {
     readonly connection: Connection;
 
-    escape(value: QueryValue): string;
+    escape(value: EscapableValue): string;
     detach(callback?: Callback<void>, force?: boolean): this;
     transaction(callback: Callback<Transaction>): this;
     transaction(isolation: Isolation, callback: Callback<Transaction>): this;
@@ -98,12 +118,23 @@ declare namespace Firebird {
     startTransaction(isolation: Isolation, callback: Callback<Transaction>): this;
     newStatement(query: string, callback: Callback<Statement>): this;
 
-    execute(query: string, callback?: QueryCallback<RowArray>, options?: StatementOptions): this;
-    execute(query: string, params: QueryValues, callback?: QueryCallback<RowArray>, options?: StatementOptions): this;
+    execute(query: string, callback?: QueryCallback<RowArray>): this;
+    execute<T extends Row = RowArray>(
+      query: string,
+      params: QueryValues,
+      callback?: QueryCallback<T>,
+      options?: StatementOptions
+    ): this;
 
     query(query: string, callback?: QueryCallback<RowObject>): this;
     query(query: string, params: QueryValues, callback?: QueryCallback<RowObject>): this;
 
+    sequentially<T extends Row = RowObject>(
+      query: string,
+      onRow: SequentialHandler<T>,
+      done?: QueryCallback<T>,
+      asArray?: boolean
+    ): this;
     sequentially<T extends Row = RowObject>(
       query: string,
       params: QueryValues,
@@ -111,33 +142,34 @@ declare namespace Firebird {
       done?: QueryCallback<T>,
       asArray?: boolean
     ): this;
-    sequentially<T extends Row = RowObject>(
-      query: string,
-      onRow: SequentialHandler<T>,
-      done?: QueryCallback<T>,
-      asArray?: boolean
-    ): this;
 
-    on(event: 'row', listener: (row: Row, index: number, isObjectMode: boolean) => void): this;
+    on(event: 'row', listener: (row: Row, index: number, isObjectMode: boolean | undefined) => void): this;
     on(event: 'result', listener: (rows: Row[] | null) => void): this;
-    on(event: 'attach', listener: (info?: any) => void): this;
+    on(event: 'query', listener: (query: string) => void): this;
+    on(event: 'attach', listener: (db?: Database) => void): this;
     on(event: 'detach', listener: (isPoolConnection: boolean) => void): this;
     on(event: 'reconnect', listener: () => void): this;
-    on(event: 'error', listener: (error: Error) => void): this;
+    on(event: 'error', listener: (error: FirebirdError) => void): this;
     on(event: 'transaction', listener: (isolation?: Isolation | null) => void): this;
     on(event: 'commit', listener: () => void): this;
     on(event: 'rollback', listener: () => void): this;
-    on(event: string, listener: (...args: any[]) => void): this;
+    on(event: string | symbol, listener: (...args: any[]) => void): this;
   }
 
-  class Transaction {
+  interface Transaction {
+    readonly handle: number;
     readonly connection: Connection;
     readonly db: Database;
 
     newStatement(query: string, callback: Callback<Statement>): void;
 
-    execute(query: string, callback?: QueryCallback<RowArray>, options?: StatementOptions): void;
-    execute(query: string, params: QueryValues, callback?: QueryCallback<RowArray>, options?: StatementOptions): void;
+    execute(query: string, callback?: QueryCallback<RowArray>): void;
+    execute<T extends Row = RowArray>(
+      query: string,
+      params: QueryValues,
+      callback?: QueryCallback<T>,
+      options?: StatementOptions
+    ): void;
 
     query(query: string, callback?: QueryCallback<RowObject>): void;
     query(query: string, params: QueryValues, callback?: QueryCallback<RowObject>): void;
@@ -148,21 +180,21 @@ declare namespace Firebird {
     rollbackRetaining(callback?: Callback<void>): void;
   }
 
-  class Statement {
+  interface Statement {
     readonly connection: Connection;
     readonly handle: number;
     readonly query?: string;
     readonly plan?: string;
     readonly type?: number;
-    readonly input: ColumnMetadata[];
+    readonly input: ParameterMetadata[];
     readonly output: ColumnMetadata[];
     custom?: StatementOptions;
 
-    execute(transaction: Transaction, callback?: QueryCallback<RowArray>, options?: StatementOptions): void;
-    execute(transaction: Transaction, params: QueryValues, callback?: QueryCallback<RowArray>, options?: StatementOptions): void;
+    execute(transaction: Transaction, callback?: Callback<void>, options?: StatementOptions): void;
+    execute(transaction: Transaction, params: QueryValues, callback?: Callback<void>, options?: StatementOptions): void;
 
-    fetch(transaction: Transaction | undefined, callback: Callback<FetchResult>): void;
-    fetch(transaction: Transaction | undefined, count: number, callback: Callback<FetchResult>): void;
+    fetch(transaction: Transaction | undefined, callback: Callback<FetchResult<Row>>): void;
+    fetch(transaction: Transaction | undefined, count: number, callback: Callback<FetchResult<Row>>): void;
 
     fetchAll(transaction: Transaction | undefined, callback: Callback<Row[] | null>): void;
 
@@ -175,8 +207,14 @@ declare namespace Firebird {
     high: number;
   }
 
-  interface BlobHandle extends BlobId {
+  interface BlobHandle {
     handle: number;
+    oid?: BlobId;
+  }
+
+  interface BlobSegment {
+    handle: number;
+    buffer?: Buffer;
   }
 
   class Connection {
@@ -211,44 +249,27 @@ declare namespace Firebird {
       callback: Callback<Statement>
     ): void;
 
-    executeStatement(transaction: Transaction, statement: Statement, callback?: Callback<FetchResult>, options?: StatementOptions): void;
+    executeStatement(transaction: Transaction, statement: Statement, callback?: Callback<void>): void;
     executeStatement(
       transaction: Transaction,
       statement: Statement,
       params: QueryValues,
-      callback?: Callback<FetchResult>,
-      options?: StatementOptions
+      callback?: Callback<void>
     ): void;
 
-    fetch(statement: Statement, transaction: Transaction | undefined, callback: Callback<FetchResult>): void;
-    fetch(statement: Statement, transaction: Transaction | undefined, count: number, callback: Callback<FetchResult>): void;
+    fetch(statement: Statement, transaction: Transaction | undefined, callback: Callback<FetchResult<Row>>): void;
+    fetch(statement: Statement, transaction: Transaction | undefined, count: number, callback: Callback<FetchResult<Row>>): void;
 
     fetchAll(statement: Statement, transaction: Transaction | undefined, callback: Callback<Row[] | null>): void;
 
-    openBlob(blob: BlobId | BlobHandle, transaction: Transaction, callback: Callback<BlobHandle>): void;
+    openBlob(blob: BlobId, transaction: Transaction, callback: Callback<BlobHandle>): void;
     closeBlob(blob: BlobHandle, callback?: Callback<void>): void;
-    getSegment(blob: BlobHandle, callback: Callback<{ buffer: Buffer; handle: number }>): void;
+    getSegment(blob: BlobHandle, callback: Callback<BlobSegment>): void;
     createBlob2(transaction: Transaction, callback: Callback<BlobHandle>): void;
     batchSegments(blob: BlobHandle, buffer: Buffer, callback?: Callback<void>): void;
 
     disconnect(): void;
   }
-
-  interface FirebirdStatic {
-    ISOLATION_READ_UNCOMMITTED: Isolation;
-    ISOLATION_READ_COMMITED: Isolation;
-    ISOLATION_REPEATABLE_READ: Isolation;
-    ISOLATION_SERIALIZABLE: Isolation;
-    ISOLATION_READ_COMMITED_READ_ONLY: Isolation;
-    escape: typeof escape;
-    attach: typeof attach;
-    create: typeof create;
-    attachOrCreate: typeof attachOrCreate;
-    pool: typeof pool;
-    Connection: typeof Connection;
-  }
 }
-
-declare const Firebird: Firebird.FirebirdStatic;
 
 export = Firebird;
