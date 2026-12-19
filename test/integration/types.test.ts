@@ -79,14 +79,28 @@ describe('numbers', () => {
             'BIGINT keeps %d', async (value) => {
                 await store('C_BIGINT', value);
                 expect(await readAsServerText('C_BIGINT')).toBe(String(value));
-                expect((await readBack('C_BIGINT')).toString()).toBe(String(value));
+                expect(await readBack('C_BIGINT')).toBe(BigInt(value));
             });
 
-    test.each(['9223372036854775807', '-9223372036854775808'])('a Long read from the server can be sent back: %s', async (value) => {
-        const [{ big }] = await query(context.db, `SELECT CAST('${value}' AS BIGINT) AS BIG FROM RDB$DATABASE`);
-        expect(big.toString()).toBe(value);
-        await store('C_BIGINT', big);
-        expect(await readAsServerText('C_BIGINT')).toBe(value);
+    test.each([9223372036854775807n, -9223372036854775808n, 1n, -4294967296n])('BIGINT keeps the bigint %s', async (value) => {
+        await store('C_BIGINT', value);
+        expect(await readAsServerText('C_BIGINT')).toBe(String(value));
+        expect(await readBack('C_BIGINT')).toBe(value);
+    });
+
+    test.each<Column>(['C_INTEGER', 'C_NUMERIC_18', 'C_DOUBLE'])('%s accepts a bigint', async (column) => {
+        await store(column, 12n);
+        expect(await readBack(column)).toBe(12);
+    });
+
+    test('a bigint beyond 64 bits is refused', async () => {
+        await expect(store('C_BIGINT', 2n ** 63n)).rejects.toThrow('Invalid parameter 1: bigint out of range');
+    });
+
+    test('NUMERIC with many decimal places gives the nearest number', async () => {
+        const [row] = await query(context.db,
+                `SELECT CAST('1.23456789012345678' AS NUMERIC(18, 17)) AS MANY, CAST('-90071992547409.93' AS NUMERIC(18, 2)) AS LARGE FROM RDB$DATABASE`);
+        expect(row).toEqual({ many: 1.23456789012345678, large: -90071992547409.93 });
     });
 });
 
@@ -183,10 +197,10 @@ test('escape writes literals that the server reads back as the same values', asy
     const text = `it's "quoted" \\ ação`;
     const moment = new Date(2024, 0, 31, 13, 14, 15);
     const [row] = await query(context.db,
-            `SELECT CAST(${Firebird.escape(text)} AS VARCHAR(50)) AS TEXT, ${Firebird.escape(-1.5)} AS AMOUNT,
+            `SELECT CAST(${Firebird.escape(text)} AS VARCHAR(50)) AS TEXT, ${Firebird.escape(-1.5)} AS AMOUNT, ${Firebird.escape(1234567890123n)} AS BIG,
                     CAST(${Firebird.escape(moment)} AS TIMESTAMP) AS MOMENT, ${Firebird.escape(null)} AS NOTHING
              FROM RDB$DATABASE`);
-    expect(row).toEqual({ text, amount: -1.5, moment, nothing: null });
+    expect(row).toEqual({ text, amount: -1.5, big: 1234567890123n, moment, nothing: null });
 });
 
 const describeWithBooleans = firebirdVersion === '2.5' ? describe.skip : describe;
@@ -205,5 +219,39 @@ describeWithBooleans('BOOLEAN', () => {
         await query(context.db, 'INSERT INTO FLAG (ID, ACTIVE) VALUES (1, ?)', [value]);
         expect(await query(context.db, 'SELECT CAST(ACTIVE AS VARCHAR(5) CHARACTER SET UTF8) AS STORED FROM FLAG'))
                 .toEqual([{ stored: serverText }]);
+    });
+});
+
+const describeWithInt128 = firebirdVersion === '2.5' ? describe.skip : describe;
+
+describeWithInt128('INT128', () => {
+    const LARGEST = 2n ** 127n - 1n;
+
+    beforeAll(() => query(context.db, 'CREATE TABLE HUGE (ID INTEGER, AMOUNT INT128)'));
+    beforeEach(() => query(context.db, 'DELETE FROM HUGE'));
+
+    test.each([LARGEST, -LARGEST - 1n, 2n ** 64n, -(2n ** 64n) - 1n, 2n ** 63n, -1n, 0n])('keeps %s', async (value) => {
+        await query(context.db, 'INSERT INTO HUGE (ID, AMOUNT) VALUES (1, ?)', [value]);
+        expect(await query(context.db, 'SELECT AMOUNT, CAST(AMOUNT AS VARCHAR(50) CHARACTER SET UTF8) AS TEXT, ID FROM HUGE'))
+                .toEqual([{ amount: value, text: String(value), id: 1 }]);
+    });
+
+    test('accepts numbers and null', async () => {
+        for (const [id, value] of [[1, 42], [2, null]]) await query(context.db, 'INSERT INTO HUGE (ID, AMOUNT) VALUES (?, ?)', [id, value]);
+        expect(await query(context.db, 'SELECT AMOUNT FROM HUGE ORDER BY ID')).toEqual([{ amount: 42n }, { amount: null }]);
+    });
+
+    test('refuses a bigint beyond 128 bits', async () => {
+        await expect(query(context.db, 'INSERT INTO HUGE (AMOUNT) VALUES (?)', [LARGEST + 1n])).rejects.toThrow('bigint out of range');
+    });
+
+    test('is the type of the SUM of a BIGINT', async () => {
+        await store('C_BIGINT', 2n ** 62n);
+        await store('C_BIGINT', 2n ** 62n);
+        expect(await query(context.db, 'SELECT SUM(C_BIGINT) AS TOTAL FROM SAMPLE')).toEqual([{ total: 2n ** 63n }]);
+    });
+
+    test('with decimal places is a number', async () => {
+        expect(await query(context.db, `SELECT CAST('-123.45' AS NUMERIC(38, 2)) AS AMOUNT FROM RDB$DATABASE`)).toEqual([{ amount: -123.45 }]);
     });
 });

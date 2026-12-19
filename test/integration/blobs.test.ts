@@ -58,6 +58,8 @@ test('stores strings as UTF-8, objects as JSON and byte arrays as they are', asy
     await store(new Uint8Array([0, 255, 7]), 3);
     expect((await readContent(1)).toString()).toBe('ação 😀');
     expect(JSON.parse((await readContent(2)).toString())).toEqual({ name: 'ação', tags: [1, 2] });
+    await store(12345678901234567890n, 4);
+    expect((await readContent(4)).toString()).toBe('12345678901234567890');
     expect(await readContent(3)).toEqual(Buffer.from([0, 255, 7]));
 });
 

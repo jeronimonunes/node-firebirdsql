@@ -6,7 +6,6 @@ var net = require('net');
 var Readable = require('stream').Readable;
 var fb = require('../lib');
 var serialize = require('../lib/serialize.js');
-var Long = require('../lib/long.js').Long;
 
 function attachWithoutServer() {
     var connection = Object.create(fb.Connection.prototype);
@@ -347,9 +346,9 @@ var tests = {
             assert.deepStrictEqual(connection._pending, []);
         });
     },
-    'a Long returned by the library is accepted as a parameter': function() {
+    'a bigint is accepted as a parameter': function() {
         var connection = connectionWithScriptedServer();
-        var value = Long.fromNumber(1234567890123), sent;
+        var value = 1234567890123n, sent;
         connection._queueEvent = function() { sent = Buffer.from(connection._msg.getData()); };
         connection.executeStatement({ handle: 1 }, { handle: 1, input: [{ type: 580 }] }, [value], function() {});
         assert.strictEqual(sent.readBigInt64BE(sent.length - 12), 1234567890123n);

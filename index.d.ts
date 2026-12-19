@@ -62,14 +62,14 @@ declare namespace Firebird {
    *
    * BLOB columns accept strings (stored as UTF-8), buffers, byte arrays, readable streams and any other
    * object (stored as JSON). Date and time columns accept a `Date` or anything `new Date()` understands.
-   * Other columns also accept the `Long` objects returned for `BIGINT` columns.
+   * A `bigint` must fit in the column: 64 bits, or 128 bits for `INT128` columns.
    */
-  type QueryValue = string | number | boolean | Date | Buffer | Uint8Array | Readable | Record<string, any> | null;
+  type QueryValue = string | number | bigint | boolean | Date | Buffer | Uint8Array | Readable | Record<string, any> | null;
   /** One value for each placeholder. A single value does not need an array. */
   type QueryValues = QueryValue | ReadonlyArray<QueryValue> | undefined;
 
   /** Value that can be written into SQL text by `escape`. */
-  type EscapableValue = string | number | boolean | Date | null | undefined;
+  type EscapableValue = string | number | bigint | boolean | Date | null | undefined;
 
   /** How the rows of a statement are delivered. */
   interface StatementOptions {
@@ -90,7 +90,7 @@ declare namespace Firebird {
   /**
    * Values are strings, numbers, dates or `null`, except:
    * - BLOB columns: a {@link BlobReader};
-   * - `BIGINT` columns: a `Long` object, whose `toString()` gives the exact value;
+   * - `BIGINT` and `INT128` columns: a `bigint`, which `JSON.stringify` does not accept;
    * - text columns with charset `NONE` or `OCTETS`: a `Buffer`.
    */
   type Row = RowArray | RowObject;

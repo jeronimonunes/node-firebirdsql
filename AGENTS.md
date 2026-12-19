@@ -20,7 +20,6 @@ The client only speaks wire protocol version 10 and sends the password in plain 
 - `lib/index.js`: protocol constants, public API and all protocol logic.
 - `lib/serialize.js`: binary readers/writers. `Xdr*` is the big-endian, 4-byte-aligned packet format; `Blr*` is the little-endian format for parameter blocks and message descriptions, embedded in packets with `addBlr`.
 - `lib/messages.js`: turns server error codes into text by looking them up in the binary `lib/firebird.msg`.
-- `lib/long.js`: vendored 64-bit integer class. Unscaled `BIGINT` columns are returned as `Long` objects, not numbers.
 - `index.d.ts`: handwritten types; update it together with the public API.
 
 ### Layers

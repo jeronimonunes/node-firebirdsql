@@ -6,7 +6,7 @@ This is a fork of [petersirka/firebirdsql](https://github.com/petersirka/firebir
 
 ## Why this fork
 
-The code this fork starts from dates from October 2014. It has bugs that break it on current Node.js versions or silently corrupt data, and it ships no TypeScript types. This fork fixes those problems and keeps the same API, so existing code keeps working.
+The code this fork starts from dates from October 2014. It has bugs that break it on current Node.js versions or silently corrupt data, and it ships no TypeScript types. This fork fixes those problems and keeps the same API, except for the [type of `BIGINT` values](#bigint-values).
 
 ### Fixes
 
@@ -35,6 +35,7 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | With several requests at the same time, the error of one could be delivered to another, leaving the first without an answer. | Each request receives its own error. |
 | Numbers beyond 64 bits without decimal places were cut to the largest 64-bit integer, even in `DOUBLE PRECISION` columns. | They are sent as `DOUBLE PRECISION`. |
 | `CHAR` values came with up to 4 times more trailing spaces than the size of the column. | They are padded only up to its size. |
+| `NUMERIC` values with 16 or more decimal places came as `NaN`. | They come as numbers. |
 | `pageSize` was ignored when creating a database. | It is used. |
 | `pool` changed the options object it received, so a connection attached later with it could not be closed. | The object is not changed. |
 | In projects tested with Jest, a failure to connect reached the callback as a successful result. | It is given as an error. |
@@ -43,6 +44,7 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 ### Additions
 
 - TypeScript types ([index.d.ts](index.d.ts)).
+- `BIGINT` values as native `bigint`, and support for `INT128`.
 - Regression tests that need no Firebird server, and integration tests that run against real servers in Docker.
 
 ## Installation
@@ -217,8 +219,30 @@ db.query('SELECT PICTURE FROM USERS WHERE ID = ?', [3], function(err, rows) {
 
 ### Returned types
 
-- `BIGINT` columns are `Long` objects; use `toString()` for the exact value. They can be used as query parameters. `NUMERIC` and `DECIMAL` columns with decimal places are numbers.
+- `BIGINT` and `INT128` columns are `bigint`, even when the value is small. `NUMERIC` and `DECIMAL` columns with decimal places are numbers.
 - Text columns with charset `NONE` or `OCTETS` are `Buffer` objects; other text columns are strings.
+
+#### BIGINT values
+
+The original library, and this one up to 0.3.0, returned `Long` objects. When updating:
+
+- Replace `value.toNumber()` with `Number(value)`, and any use of `low_` and `high_` with the value itself. `toString()` still works.
+- Do not mix it with numbers in calculations: use `value + 1n` or `Number(value) + 1`.
+- `JSON.stringify` throws an error for `bigint`. To write it as text, as `Long` was, use a replacer:
+
+```js
+JSON.stringify(rows, function(key, value) {
+    return typeof value === 'bigint' ? value.toString() : value;
+});
+```
+
+In an application, this can be done once for every call, including those of other libraries:
+
+```js
+BigInt.prototype.toJSON = function() {
+    return this.toString();
+};
+```
 
 ## Events
 
@@ -253,7 +277,7 @@ On Firebird 5:
 - `INSERT ... RETURNING` and `EXECUTE PROCEDURE` with output fail with `Cursor is not open`.
 - Values cannot be stored in `BOOLEAN` columns through parameters, not even `null`. Reading them works.
 - Some server errors, such as a duplicate key, end the process with an uncaught exception instead of reaching the callback.
-- Queries that return `INT128`, `DECFLOAT` or types with time zone also end the process. This includes `SUM` of a `BIGINT` column and `CURRENT_TIMESTAMP`; use `CAST(... AS BIGINT)` and `LOCALTIMESTAMP` instead.
+- Queries that return `DECFLOAT` or types with time zone also end the process. This includes `CURRENT_TIMESTAMP`; use `LOCALTIMESTAMP` instead.
 
 ## Development
 
