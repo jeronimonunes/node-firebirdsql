@@ -1,0 +1,234 @@
+# @jeronimonunes/firebirdsql
+
+Pure JavaScript, asynchronous [Firebird](https://firebirdsql.org) client for Node.js, with no runtime dependencies.
+
+This is a fork of [petersirka/firebirdsql](https://github.com/petersirka/firebirdsql), which itself derives from [hgourvest/node-firebird](https://github.com/hgourvest/node-firebird).
+
+## Why this fork
+
+The code this fork starts from dates from October 2014. It has bugs that break it on current Node.js versions or silently corrupt data, and it ships no TypeScript types. This fork fixes those problems and keeps the same API, so existing code keeps working.
+
+### Fixes
+
+| Problem in the original | In this fork |
+| --- | --- |
+| Integer parameters outside the 32-bit range were cut to their low 32 bits, so wrong `BIGINT` values reached the database without any error. | All 64 bits are sent. |
+| All `Database` objects shared one set of event listeners: an event from one connection reached the listeners of the others, and every attach left an `error` listener behind for good. | Each `Database` has its own listeners. |
+| Looking up the text of a server error called `buffer.toString(null, ...)`, which current Node.js versions reject, so a failed query threw instead of passing the error to the callback. | The message is decoded as UTF-8 and reaches the callback. |
+| Reading a response with no content, such as an empty blob, threw an exception. | It is treated as empty. |
+
+### Additions
+
+- TypeScript types ([index.d.ts](index.d.ts)).
+- Regression tests that need no Firebird server (`npm test`).
+
+## Installation
+
+```bash
+npm install @jeronimonunes/firebirdsql
+```
+
+```js
+const Firebird = require('@jeronimonunes/firebirdsql');
+```
+
+The unscoped `firebirdsql` package on npm is the original, without these fixes.
+
+## Server requirements
+
+- Firebird 2.5 or later.
+- Firebird 3 and later must have legacy authentication enabled and must not require wire encryption. The client speaks wire protocol version 10, which sends the password and all data unencrypted, so use it only on a trusted network.
+- The connection charset is always UTF-8; the server converts from the database charset.
+
+## Connecting
+
+```js
+const options = {
+    host: '127.0.0.1',         // default
+    port: 3050,                // default
+    database: 'database.fdb',  // path or alias on the server
+    user: 'SYSDBA',            // default
+    password: 'masterkey',     // default
+    role: null,                // optional
+    pageSize: 4096             // default, used only when creating a database
+};
+
+Firebird.attach(options, function(err, db) {
+    if (err)
+        throw err;
+
+    db.query('SELECT * FROM USERS', function(err, rows) {
+        db.detach();
+
+        if (err)
+            throw err;
+
+        console.log(rows);
+    });
+});
+```
+
+- `Firebird.attach(options, callback)` connects to an existing database.
+- `Firebird.create(options, callback)` creates a database, **overwriting** an existing one.
+- `Firebird.attachOrCreate(options, callback)` creates the database if attaching fails.
+
+If the socket closes unexpectedly, the client reconnects and emits `reconnect`.
+
+### Pooling
+
+```js
+const pool = Firebird.pool(5, options); // opens 5 connections
+
+pool.get(function(err, db) {
+    if (err)
+        throw err;
+
+    db.query('SELECT * FROM USERS', function(err, rows) {
+        db.detach(); // returns the connection to the pool
+    });
+});
+```
+
+Call `pool.destroy()` to close all connections on shutdown.
+
+## Queries
+
+`db` and `transaction` both provide:
+
+- `query(sql, [params], callback)`: rows as objects, with column names in lower case.
+- `execute(sql, [params], callback)`: rows as arrays.
+
+On `db`, each call runs in its own transaction, committed on success and rolled back on error.
+
+```js
+db.query('SELECT * FROM USERS WHERE ALIAS = ?', ['Peter'], function(err, rows) {
+    console.log(rows);
+});
+
+// INSERT ... RETURNING gives a single object, not an array
+db.query('INSERT INTO USERS (ID, ALIAS) VALUES (?, ?) RETURNING ID', [1, 'Peter'], function(err, row) {
+    console.log(row.id);
+});
+```
+
+### Large results
+
+`sequentially` calls a function for each row instead of collecting them all in memory:
+
+```js
+db.sequentially('SELECT * FROM BIGTABLE', function(row, index) {
+    console.log(index, row);
+}, function(err) {
+    db.detach();
+});
+```
+
+### Transactions
+
+```js
+db.transaction(Firebird.ISOLATION_READ_COMMITED, function(err, transaction) {
+    if (err)
+        throw err;
+
+    transaction.query('INSERT INTO USERS (ID, ALIAS) VALUES (?, ?)', [2, 'Janko'], function(err) {
+        if (err) {
+            transaction.rollback();
+            return;
+        }
+
+        transaction.commit(function(err) {
+            db.detach();
+        });
+    });
+});
+```
+
+Isolation levels (the constants keep the original spelling):
+
+- `ISOLATION_READ_UNCOMMITTED`
+- `ISOLATION_READ_COMMITED`
+- `ISOLATION_REPEATABLE_READ` (default)
+- `ISOLATION_SERIALIZABLE`
+- `ISOLATION_READ_COMMITED_READ_ONLY`
+
+### Blobs
+
+Write a blob by passing a `Buffer` or a readable stream as the parameter:
+
+```js
+db.query('INSERT INTO USERS (ID, PICTURE) VALUES (?, ?)', [3, fs.createReadStream('image.jpg')], function(err) {
+    db.detach();
+});
+```
+
+A blob column is returned as a function that streams the content, or `null`. Keep the connection open until `end`:
+
+```js
+db.query('SELECT PICTURE FROM USERS WHERE ID = ?', [3], function(err, rows) {
+    if (err)
+        throw err;
+
+    rows[0].picture(function(err, name, emitter) {
+        if (err)
+            throw err;
+
+        const chunks = [];
+        emitter.on('data', function(chunk) {
+            if (chunk) // undefined for an empty blob
+                chunks.push(chunk);
+        });
+        emitter.on('end', function() {
+            const picture = Buffer.concat(chunks);
+            db.detach();
+        });
+    });
+});
+```
+
+### Returned types
+
+- `BIGINT` columns are `Long` objects; use `toString()` for the exact value. `NUMERIC` and `DECIMAL` columns with decimal places are numbers.
+- Text columns with charset `NONE` or `OCTETS` are `Buffer` objects; other text columns are strings.
+
+## Events
+
+| Event | Arguments |
+| --- | --- |
+| `row` | `row, index, isObject` |
+| `result` | `rows` |
+| `query` | `sql` |
+| `transaction` | `isolation` |
+| `commit`, `rollback`, `reconnect` | none |
+| `detach` | `isPoolConnection` |
+| `error` | `err` |
+
+```js
+db.on('error', function(err) {
+    console.error(err);
+});
+```
+
+## Known limitations
+
+These come from the original code and are not fixed yet:
+
+- `Firebird.escape()` writes dates with the wrong month (January becomes `00`). Pass dates as query parameters instead.
+- Strings and plain objects cannot be used as blob parameters. Convert them first, for example with `Buffer.from(text)`.
+- When a response arrives split across network packets, the `row` event and the `sequentially` callback can repeat for the same rows. The results of `query` and `execute` are not affected.
+- Each blob read opens a transaction that stays open until the connection closes.
+
+## Development
+
+```bash
+npm test                  # no server needed
+cd test && node run.js    # needs a local Firebird server with SYSDBA/masterkey
+```
+
+## Credits
+
+- Henri Gourvest, <https://github.com/hgourvest>
+- Popa Marius Adrian, <https://github.com/mariuz>
+- Peter Širka, <https://github.com/petersirka>
+- Fork maintained by Jerônimo Nunes Rocha, <https://github.com/jeronimonunes>
+
+Licensed under the [Mozilla Public License 2.0](LICENSE).
