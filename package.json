@@ -32,12 +32,21 @@
   ],
   "scripts": {
     "test": "node test/regressions.js",
+    "test:integration": "jest --selectProjects firebird-2.5",
+    "test:integration:firebird-5": "jest --selectProjects firebird-5",
+    "typecheck": "tsc -p test",
     "prepublishOnly": "npm test"
   },
   "publishConfig": {
     "access": "public"
   },
   "devDependencies": {
-    "@types/node": "^24.10.1"
+    "@swc/core": "^1.16.31",
+    "@swc/jest": "^0.2.39",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.10.1",
+    "jest": "^30.5.2",
+    "testcontainers": "^12.2.3",
+    "typescript": "^7.1.2"
   }
 }

@@ -1,0 +1,15 @@
+{
+    "compilerOptions": {
+        "target": "es2022",
+        "module": "commonjs",
+        "esModuleInterop": true,
+        "forceConsistentCasingInFileNames": true,
+        "strict": true,
+        "noUnusedLocals": true,
+        "skipLibCheck": true,
+        "noEmit": true,
+        "rootDir": "..",
+        "types": ["node", "jest"]
+    },
+    "include": ["**/*.ts", "../index.d.ts"]
+}

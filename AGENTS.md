@@ -7,7 +7,11 @@ Pure JavaScript, callback-based Firebird client (fork of `node-firebird`). No ru
 ## Tests
 
 - `npm test` runs `test/regressions.js`, which needs no Firebird server. Tests are entries of the `tests` object; there is no framework or name filter. They either fake a `Connection` with `Object.create(fb.Connection.prototype)` or, for connection handling, use `withFakeServer`, a local TCP server that answers by opcode.
-- `cd test && node run.js` runs the integration suite. It must run from `test/` (it reads `image.png` relative to the cwd) and needs a server on `127.0.0.1:3050` with `SYSDBA`/`masterkey` that can create a `.fdb` file at the cwd path, so the server must see the same filesystem. Tasks run in order and share one database; to run fewer, comment out `task.push(...)` lines, keeping `test_create`.
+- `npm run test:integration` runs `test/integration` (TypeScript, Jest) against Firebird 2.5 in a container started by Testcontainers, so Docker must be running. To run one file or test: `npm run test:integration -- blobs -t "empty blob"`.
+- `npm run test:integration:firebird-5` runs the same tests on Firebird 5, which the library does not fully support: failures there are expected.
+- `npm run typecheck` checks the integration tests, and through them `index.d.ts`. Jest does not check types: SWC only transpiles, because ts-jest does not support TypeScript 7.
+
+In the integration tests, each file creates its own database with `useDatabase`. Known bugs of the library are marked with `test.failing`, or with `test.skip` when they end the process or block the connection; enable the test when fixing the bug. `TcpProxy` breaks connections without touching the server. Jest runs them in a sandbox with its own globals, so `instanceof Object` is false for anything that inherits from Node.js classes, such as `Database`.
 
 The client only speaks wire protocol version 10 and sends the password in plain form, so Firebird 3+ servers need legacy authentication enabled and wire encryption not required.
 

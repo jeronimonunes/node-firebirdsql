@@ -30,12 +30,13 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | A wrong number of parameters, or a value that cannot be sent, ended the process with an uncaught exception. Invalid dates were stored as another date. | The error reaches the callback, and nothing is sent. |
 | A stream that failed while being stored in a blob, such as a file that does not exist, ended the process. One already read or closed early left the query without an answer. | The error reaches the callback. |
 | Requests made at the same time could overwrite each other before being sent. | Each request is sent as it was made. |
+| In projects tested with Jest, a failure to connect reached the callback as a successful result. | It is given as an error. |
 | `INSERT ... RETURNING` without a callback, or in `sequentially`, ended the process. | It works, and `sequentially` gives the row. |
 
 ### Additions
 
 - TypeScript types ([index.d.ts](index.d.ts)).
-- Regression tests that need no Firebird server (`npm test`).
+- Regression tests that need no Firebird server, and integration tests that run against real servers in Docker.
 
 ## Installation
 
@@ -51,7 +52,12 @@ The unscoped `firebirdsql` package on npm is the original, without these fixes.
 
 ## Server requirements
 
-- Firebird 2.5 or later.
+| Firebird | Status |
+| --- | --- |
+| 2.5 | Works. The integration tests run against it. |
+| 3 and 4 | Not tested. |
+| 5 | Works partially. Simple queries, blobs and pooling work, but `RETURNING` and `EXECUTE PROCEDURE` fail, `BOOLEAN` columns can only be read, and some errors, such as a duplicate key, end the process. |
+
 - Firebird 3 and later must have legacy authentication enabled and must not require wire encryption. The client speaks wire protocol version 10, which sends the password and all data unencrypted, so use it only on a trusted network.
 - The connection charset is always UTF-8; the server converts from the database charset.
 
@@ -228,8 +234,10 @@ db.on('error', function(err) {
 ## Development
 
 ```bash
-npm test                  # no server needed
-cd test && node run.js    # needs a local Firebird server with SYSDBA/masterkey
+npm test                            # no server needed
+npm run test:integration            # Firebird 2.5 in a container; needs Docker
+npm run test:integration:firebird-5 # Firebird 5; several tests fail
+npm run typecheck                   # types of index.d.ts, as used by the integration tests
 ```
 
 ## Credits
