@@ -66,10 +66,13 @@ describe('numbers', () => {
         expect(await readBack(column)).toBe(value);
     });
 
-    // Known bug: numbers without decimal places are sent as 64-bit integers, so larger ones are cut to the limit
-    test.failing('C_DOUBLE keeps a number beyond 64 bits', async () => {
-        await store('C_DOUBLE', -1.5e300);
-        expect(await readBack('C_DOUBLE')).toBe(-1.5e300);
+    test.each([-1.5e300, 2 ** 63, -(2 ** 63), 2 ** 62])('C_DOUBLE keeps the integer %d', async (value) => {
+        await store('C_DOUBLE', value);
+        expect(await readBack('C_DOUBLE')).toBe(value);
+    });
+
+    test('BIGINT refuses a number beyond 64 bits', async () => {
+        await expect(store('C_BIGINT', 2 ** 70)).rejects.toThrow();
     });
 
     test.each([0, -1, 2147483648, -2147483649, 4294967296, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER])(
@@ -93,10 +96,16 @@ describe('text', () => {
         expect(await readBack('C_VARCHAR')).toBe(value);
     });
 
-    // Known bug: it is padded up to the size in bytes, which is 4 times larger
-    test.failing('CHAR comes padded with spaces up to its size', async () => {
-        await store('C_CHAR', 'ab');
-        expect(await readBack('C_CHAR')).toBe('ab   ');
+    test.each([['ab', 'ab   '], ['', '     '], ['ação😀', 'ação😀'], ['漢😀', '漢😀   '], [' a ', ' a   ']])(
+            'CHAR(5) gives %j padded up to its size', async (value, padded) => {
+                await store('C_CHAR', value);
+                expect(await readBack('C_CHAR')).toBe(padded);
+            });
+
+    test('names in system tables are padded up to their size', async () => {
+        const [{ name, size }] = await query(context.db,
+                `SELECT RDB$RELATION_NAME AS NAME, CHAR_LENGTH(RDB$RELATION_NAME) AS SIZE FROM RDB$RELATIONS WHERE RDB$RELATION_NAME = 'SAMPLE'`);
+        expect(name).toBe('SAMPLE'.padEnd(size));
     });
 
     test('the server converts to the charset of the column', async () => {
@@ -122,18 +131,14 @@ describe('dates', () => {
         ['2018-12-19 10:00:00.0000', new Date(2018, 11, 19, 10)],
         ['1969-07-20 20:17:40.1230', new Date(1969, 6, 20, 20, 17, 40, 123)],
         ['1930-05-06 07:08:09.0000', new Date(1930, 4, 6, 7, 8, 9)],
+        // The offset from UTC was 3:06:28
+        ['1900-01-02 03:04:05.0060', new Date(1900, 0, 2, 3, 4, 5, 6)],
     ];
 
-    const isBefore1970 = ([, date]: [string, Date]) => date.getTime() < 0;
-
-    test.each(DATES.filter((sample) => !isBefore1970(sample)))('stores the timestamp %s', storesTimestamp);
-    // Known bug: the process ends with an uncaught exception. Skipped because it would also end the tests
-    test.skip.each(DATES.filter(isBefore1970))('stores the timestamp %s', storesTimestamp);
-
-    async function storesTimestamp(text: string, date: Date) {
+    test.each(DATES)('stores the timestamp %s', async (text, date) => {
         await store('C_TIMESTAMP', date);
         expect(await readAsServerText('C_TIMESTAMP')).toBe(text);
-    }
+    });
 
     test.each(DATES)('reads the timestamp %s', async (text, date) => {
         await storeLiteral('C_TIMESTAMP', `'${text}'`);
@@ -141,7 +146,7 @@ describe('dates', () => {
     });
 
     test.each(DATES)('stores the date of %s', async (text, date) => {
-        await store('C_DATE', toMidnight(date));
+        await store('C_DATE', date);
         expect(await readAsServerText('C_DATE')).toBe(text.slice(0, 10));
     });
 

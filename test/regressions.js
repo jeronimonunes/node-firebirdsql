@@ -407,6 +407,26 @@ var tests = {
             assert.strictEqual(calls, 1);
         }
     },
+    'an error after some rows is given wherever the response is split': async function() {
+        var data = packet([OP_FETCH_RESPONSE, 0, 1, 10, OP_RESPONSE, 0, 0, 0, 0, 1, 335544321, 0, OP_FETCH_RESPONSE, 100, 0]);
+        for (var position = 1; position < data.length; position++) {
+            var connection = connectionWithFakeSocket();
+            var delivered = [];
+            var fetchRows = function(done) {
+                done.statement = {
+                    deliveredRowCount: 0,
+                    custom: { on: function(row) { delivered.push(row[0]); } },
+                    output: [{ type: 496, alias: 'ID', decode: function(reader) { return reader.readInt(); } }]
+                };
+                connection._queue.push(done);
+            };
+            var failed = promised(fetchRows), next = promised(fetchRows);
+            sendSplitAt(connection, data, position);
+            await assert.rejects(failed, function(err) { return err.gdscodes[0] === 335544321; });
+            assert.deepStrictEqual((await next).data, []);
+            assert.deepStrictEqual(delivered, [10]);
+        }
+    },
     'error status is not repeated when the response is split': function() {
         var data = packet([OP_RESPONSE, 0, 0, 0, 0, 1, 335544569, 1, 335544436, 0]);
         for (var position = 1; position < data.length; position++) {
@@ -578,6 +598,8 @@ var tests = {
 
 async function run() {
     var failures = 0;
+    // Kept if a test never finishes, which ends the process silently
+    process.exitCode = 1;
     for (var name of Object.keys(tests)) {
         try {
             await tests[name]();

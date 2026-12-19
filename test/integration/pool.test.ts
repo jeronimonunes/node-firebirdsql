@@ -1,6 +1,6 @@
 import {setTimeout as wait} from 'node:timers/promises';
 import Firebird from '../..';
-import {newDatabaseOptions, promised, query, useDatabase} from '../support/database';
+import {attach, detach, newDatabaseOptions, promised, query, useDatabase} from '../support/database';
 
 const context = useDatabase();
 let pool: Firebird.Pool;
@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 async function openPool(size: number) {
-    pool = await promised((callback) => Firebird.pool(size, { ...context.options }, callback));
+    pool = await promised((callback) => Firebird.pool(size, context.options, callback));
 }
 
 function getConnection() {
@@ -39,6 +39,15 @@ test('gives different connections and reuses the returned ones', async () => {
 
     first.detach();
     expect(await getAttachmentId(await getConnection())).toBe(firstId);
+});
+
+test('does not change the options, which can be used to attach', async () => {
+    const optionsBefore = { ...context.options };
+    await openPool(1);
+    expect(context.options).toEqual(optionsBefore);
+    const db = await attach(context.options);
+    await detach(db);
+    await expect(query(db, 'SELECT 1 FROM RDB$DATABASE')).rejects.toThrow();
 });
 
 test('a request waits until a connection is returned', async () => {

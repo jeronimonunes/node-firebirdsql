@@ -30,6 +30,13 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | A wrong number of parameters, or a value that cannot be sent, ended the process with an uncaught exception. Invalid dates were stored as another date. | The error reaches the callback, and nothing is sent. |
 | A stream that failed while being stored in a blob, such as a file that does not exist, ended the process. One already read or closed early left the query without an answer. | The error reaches the callback. |
 | Requests made at the same time could overwrite each other before being sent. | Each request is sent as it was made. |
+| A date with time before 1970 as a parameter ended the process. | It is stored. |
+| When a `SELECT` failed after giving some rows, the query never finished and the connection became unusable. | The error reaches the callback. |
+| With several requests at the same time, the error of one could be delivered to another, leaving the first without an answer. | Each request receives its own error. |
+| Numbers beyond 64 bits without decimal places were cut to the largest 64-bit integer, even in `DOUBLE PRECISION` columns. | They are sent as `DOUBLE PRECISION`. |
+| `CHAR` values came with up to 4 times more trailing spaces than the size of the column. | They are padded only up to its size. |
+| `pageSize` was ignored when creating a database. | It is used. |
+| `pool` changed the options object it received, so a connection attached later with it could not be closed. | The object is not changed. |
 | In projects tested with Jest, a failure to connect reached the callback as a successful result. | It is given as an error. |
 | `INSERT ... RETURNING` without a callback, or in `sequentially`, ended the process. | It works, and `sequentially` gives the row. |
 
@@ -56,7 +63,7 @@ The unscoped `firebirdsql` package on npm is the original, without these fixes.
 | --- | --- |
 | 2.5 | Works. The integration tests run against it. |
 | 3 and 4 | Not tested. |
-| 5 | Works partially. Simple queries, blobs and pooling work, but `RETURNING` and `EXECUTE PROCEDURE` fail, `BOOLEAN` columns can only be read, and some errors, such as a duplicate key, end the process. |
+| 5 | Works partially. See the [known limitations](#known-limitations). |
 
 - Firebird 3 and later must have legacy authentication enabled and must not require wire encryption. The client speaks wire protocol version 10, which sends the password and all data unencrypted, so use it only on a trusted network.
 - The connection charset is always UTF-8; the server converts from the database charset.
@@ -90,7 +97,7 @@ Firebird.attach(options, function(err, db) {
 ```
 
 - `Firebird.attach(options, callback)` connects to an existing database.
-- `Firebird.create(options, callback)` creates a database, **overwriting** an existing one.
+- `Firebird.create(options, callback)` creates a database, **overwriting** an existing one. Do not use it on an existing database in Firebird 2.5: see the [known limitations](#known-limitations).
 - `Firebird.attachOrCreate(options, callback)` creates the database if it does not exist. It never overwrites an existing file; any other failure to attach is returned as an error.
 
 If an established connection is lost, running queries receive an error and the client tries to reconnect, every second after the first failure, until it succeeds (emitting `reconnect`) or `db.detach()` is called. Queries made in the meantime fail with `Connection is closed.`; they are not retried.
@@ -230,6 +237,23 @@ db.on('error', function(err) {
     console.error(err);
 });
 ```
+
+## Known limitations
+
+On any version:
+
+- `NUMERIC` and `DECIMAL` columns with decimal places are JavaScript numbers, so values with more than about 15 digits lose precision. To get the exact value, convert it to text in the query: `CAST(PRICE AS VARCHAR(30))`.
+
+On Firebird 2.5:
+
+- `Firebird.create` on a database that already exists makes the server stop answering **all** connections (seen on 2.5.9 SuperServer). `Firebird.attachOrCreate` is not affected.
+
+On Firebird 5:
+
+- `INSERT ... RETURNING` and `EXECUTE PROCEDURE` with output fail with `Cursor is not open`.
+- Values cannot be stored in `BOOLEAN` columns through parameters, not even `null`. Reading them works.
+- Some server errors, such as a duplicate key, end the process with an uncaught exception instead of reaching the callback.
+- Queries that return `INT128`, `DECFLOAT` or types with time zone also end the process. This includes `SUM` of a `BIGINT` column and `CURRENT_TIMESTAMP`; use `CAST(... AS BIGINT)` and `LOCALTIMESTAMP` instead.
 
 ## Development
 

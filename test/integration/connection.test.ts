@@ -24,8 +24,7 @@ async function readItems(options: Firebird.AttachOptions) {
     }
 }
 
-// Known bug: the size is sent with its bytes in the wrong order, so the server uses its default
-test.failing('creates a database with the given page size', async () => {
+test('creates a database with the given page size', async () => {
     const db = await create({ ...newDatabaseOptions(), pageSize: 16384 });
     const [{ page_size }] = await query(db, 'SELECT MON$PAGE_SIZE AS PAGE_SIZE FROM MON$DATABASE');
     await detach(db);

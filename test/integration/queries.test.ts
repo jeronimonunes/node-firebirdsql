@@ -104,6 +104,14 @@ describe('sequentially', () => {
     });
 });
 
+test('sequentially gives the rows received before an error', async () => {
+    const received: number[] = [];
+    await expect(promised((callback) => context.db.sequentially<{ n: number }>('SELECT N, 1 / (N - 300) AS X FROM NUMBERS(400)',
+            (row) => received.push(row.n), callback)))
+            .rejects.toMatchObject({ gdscodes: expect.arrayContaining([ISC_ARITHMETIC_EXCEPTION]) });
+    expect(received).toEqual(numbersUpTo(299));
+});
+
 describe('errors reach the callback and leave the connection usable', () => {
     afterEach(async () => {
         expect(await query(context.db, 'SELECT 1 AS ID FROM RDB$DATABASE')).toEqual([{ id: 1 }]);
@@ -123,8 +131,7 @@ describe('errors reach the callback and leave the connection usable', () => {
         expect(await countItems()).toBe(1);
     });
 
-    // Known bug: the query never returns and the connection becomes unusable. Skipped because it blocks the tests after it
-    test.skip('failure in the middle of the rows', async () => {
+    test('failure in the middle of the rows', async () => {
         await expect(query(context.db, 'SELECT 1 / (N - 300) FROM NUMBERS(400)'))
                 .rejects.toMatchObject({ gdscodes: expect.arrayContaining([ISC_ARITHMETIC_EXCEPTION]) });
     });
@@ -147,6 +154,16 @@ test('queries made at the same time get their own answers', async () => {
     const answers = await Promise.all(numbersUpTo(100).map((n) => query(context.db,
             'SELECT CAST(? AS INTEGER) AS ID, CAST(? AS VARCHAR(50)) AS NAME FROM RDB$DATABASE', [n, `name ${n}`])));
     expect(answers).toEqual(expected);
+});
+
+test('each of the queries made at the same time gets its own error', async () => {
+    const outcomes = await Promise.allSettled(numbersUpTo(100).map((n) => query(context.db,
+            'SELECT CAST(10 / CAST(? AS INTEGER) AS INTEGER) AS X, CAST(? AS INTEGER) AS ID FROM RDB$DATABASE', [n % 2, n])));
+    outcomes.forEach((outcome, index) => {
+        const n = index + 1;
+        if (n % 2) expect(outcome).toEqual({ status: 'fulfilled', value: [{ x: 10, id: n }] });
+        else expect(outcome).toMatchObject({ reason: { gdscodes: expect.arrayContaining([ISC_ARITHMETIC_EXCEPTION]) } });
+    });
 });
 
 test('queries leave no statement open on the server', async () => {
