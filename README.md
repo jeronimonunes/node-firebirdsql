@@ -20,6 +20,9 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | Strings and plain objects passed as blob parameters threw an exception. | Strings are stored as UTF-8 text and objects as JSON. |
 | When a response arrived split across network packets, the `row` event and the `sequentially` callback could repeat for the same rows. | Each row is delivered once. |
 | Each blob read left a transaction open until the connection closed. | The transaction is committed before `end`, or rolled back on error. |
+| `Firebird.escape()` doubled backslashes, which Firebird stores literally. | Backslashes are kept as they are. |
+| The `index` given to the `row` event and the `sequentially` callback restarted at 0 every 200 rows. | It counts all rows of the query. |
+| `pool.destroy()` right after a `db.detach()` threw an uncaught exception. | It closes the pool; pending and later `pool.get()` calls receive an error. |
 
 ### Additions
 
@@ -211,14 +214,6 @@ db.on('error', function(err) {
     console.error(err);
 });
 ```
-
-## Known limitations
-
-These come from the original code and are not fixed yet:
-
-- The `index` given to the `row` event and the `sequentially` callback restarts at 0 every 200 rows.
-- `pool.destroy()` throws if called right after a `db.detach()`, before the pool has processed the release.
-- `Firebird.escape()` doubles backslashes, which Firebird stores literally. Use query parameters for text that may contain them.
 
 ## Development
 

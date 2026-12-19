@@ -99,6 +99,16 @@ function blobReaderFrom(connection) {
     return fetched;
 }
 
+function poolWithoutConnections() {
+    var attach = fb.attach;
+    fb.attach = function() {};
+    try {
+        return fb.pool(1, {});
+    } finally {
+        fb.attach = attach;
+    }
+}
+
 function segment(text) {
     var writer = new serialize.BlrWriter(32);
     writer.addBuffer(Buffer.from(text));
@@ -110,6 +120,47 @@ var tests = {
         assert.strictEqual(fb.escape(new Date(2026, 0, 15, 1, 2, 3)), "'2026-01-15 01:02:03'");
         assert.strictEqual(fb.escape(new Date(2026, 11, 31)), "'2026-12-31 00:00:00'");
     },
+    'escape keeps backslashes': function() {
+        assert.strictEqual(fb.escape("C:\\it's"), "'C:\\it''s'");
+    },
+    'row index continues across fetches and restarts on each execution': function() {
+        var connection = connectionWithFakeSocket();
+        var indexes = [];
+        var statement = {
+            connection: connection,
+            handle: 1,
+            input: [],
+            custom: { asStream: true, on: function(row, index) { indexes.push(index); } },
+            output: [{ type: 496, alias: 'ID', decode: function(reader) { return reader.readInt(); } }]
+        };
+        function execute() {
+            connection.executeStatement({ handle: 1 }, statement, undefined, function() {});
+            connection._socket.emit('data', packet([OP_RESPONSE, 0, 0, 0, 0, 0]));
+        }
+        function fetchTwoRows() {
+            var callback = function() {};
+            callback.statement = statement;
+            connection._queue.push(callback);
+            connection._socket.emit('data', packet([OP_FETCH_RESPONSE, 0, 1, 10, OP_FETCH_RESPONSE, 0, 1, 20, OP_FETCH_RESPONSE, 0, 0]));
+        }
+        execute();
+        fetchTwoRows();
+        fetchTwoRows();
+        execute();
+        fetchTwoRows();
+        assert.deepStrictEqual(indexes, [0, 1, 2, 3, 0, 1]);
+    },
+    'a destroyed pool ignores releases and fails requests': async function() {
+        var Pool = poolWithoutConnections().constructor;
+        var pool = new Pool();
+        var waiting = new Promise(function(resolve) { pool.get(resolve); });
+        pool.destroy();
+        pool.check();
+        assert.strictEqual((await waiting).message, 'Pool is destroyed.');
+        var late = await new Promise(function(resolve) { pool.get(resolve); });
+        assert.strictEqual(late.message, 'Pool is destroyed.');
+        pool.destroy();
+    },
     'rows are delivered once wherever the response is split': function() {
         var data = packet([OP_FETCH_RESPONSE, 0, 1, 10, OP_FETCH_RESPONSE, 0, 1, 20, OP_FETCH_RESPONSE, 100, 0]);
         for (var position = 1; position < data.length; position++) {
@@ -120,6 +171,7 @@ var tests = {
             var callback = function() { calls++; };
             callback.statement = {
                 connection: connection,
+                deliveredRowCount: 0,
                 custom: { asStream: true, on: function(row, index) { streamed.push([row[0], index]); } },
                 output: [{ type: 496, alias: 'ID', decode: function(reader) { return reader.readInt(); } }]
             };

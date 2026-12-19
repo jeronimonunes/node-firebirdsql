@@ -79,6 +79,7 @@ declare namespace Firebird {
     readonly db: Database[];
     readonly pending: Array<(err: Error | null, db?: Database) => void>;
     isReady: boolean;
+    readonly isDestroyed: boolean;
     get(callback: Callback<Database>): this;
     check(): this;
     detach(): this;
