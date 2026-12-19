@@ -25,6 +25,7 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | `pool.destroy()` right after a `db.detach()` threw an uncaught exception. | It closes the pool; pending and later `pool.get()` calls receive an error. |
 | When the server could not be reached, `attach`, `create`, `attachOrCreate` and `pool` ended the process with an uncaught exception. | The error reaches the callback. |
 | After a lost connection, running queries never finished or received the answer to another request, and a failed reconnection ended the process. | Running queries receive an error, and the client keeps trying to reconnect. |
+| `attachOrCreate` reacted to any failure to attach, such as a database in shutdown, by creating the database again, **overwriting** the existing one. | It only creates a database that does not exist. |
 
 ### Additions
 
@@ -79,7 +80,7 @@ Firebird.attach(options, function(err, db) {
 
 - `Firebird.attach(options, callback)` connects to an existing database.
 - `Firebird.create(options, callback)` creates a database, **overwriting** an existing one.
-- `Firebird.attachOrCreate(options, callback)` creates the database if attaching fails.
+- `Firebird.attachOrCreate(options, callback)` creates the database if it does not exist. It never overwrites an existing file; any other failure to attach is returned as an error.
 
 If an established connection is lost, running queries receive an error and the client tries to reconnect, every second after the first failure, until it succeeds (emitting `reconnect`) or `db.detach()` is called. Queries made in the meantime fail with `Connection is closed.`; they are not retried.
 

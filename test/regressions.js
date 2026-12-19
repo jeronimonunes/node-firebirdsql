@@ -29,14 +29,15 @@ var OP_RESPONSE = 9, OP_FETCH_RESPONSE = 66, OP_OPEN_BLOB = 35, OP_GET_SEGMENT =
     OP_CLOSE_BLOB = 39, OP_TRANSACTION = 29, OP_COMMIT = 30, OP_ROLLBACK = 31, OP_BATCH_SEGMENTS = 44;
 var OP_CONNECT = 1, OP_ACCEPT = 3, OP_ATTACH = 19, OP_CREATE = 20, OP_DETACH = 21, OP_CREATE_BLOB2 = 57;
 var SQL_BLOB = 520;
-var ISC_LOGIN = 335544472;
+var ISC_LOGIN = 335544472, ISC_IO_ERROR = 335544344, ISC_IO_OPEN_ERROR = 335544734, ISC_SHUTDOWN = 335544528;
+var DPB_OVERWRITE = 54;
 var DROP_CONNECTION = {};
 
 var ACCEPTED = packet([OP_ACCEPT, 10, 1, 3]);
 var SUCCEEDED = packet([OP_RESPONSE, 1, 0, 0, 0, 0]);
 var LOGIN_DENIED = packet([OP_RESPONSE, 0, 0, 0, 0, 1, ISC_LOGIN, 0]);
 
-// respond(operation, connectionNumber) may return a packet or DROP_CONNECTION; the default is success
+// respond(operation, connectionNumber, request) may return a packet or DROP_CONNECTION; the default is success
 async function withFakeServer(respond, test) {
     var server = net.createServer();
     var state = { connections: 0, sockets: new Set() };
@@ -47,7 +48,7 @@ async function withFakeServer(respond, test) {
         socket.on('error', function() {});
         socket.on('data', function(data) {
             var operation = data.readInt32BE(0);
-            var answer = respond(operation, connectionNumber) || (operation === OP_CONNECT ? ACCEPTED : SUCCEEDED);
+            var answer = respond(operation, connectionNumber, data) || (operation === OP_CONNECT ? ACCEPTED : SUCCEEDED);
             if (answer === DROP_CONNECTION) socket.destroy();
             else socket.write(answer);
         });
@@ -234,6 +235,30 @@ var tests = {
                 assert.strictEqual(server.connections, 1, method);
             });
         }
+    },
+    'attachOrCreate creates only what cannot be opened, never overwriting': async function() {
+        async function createRequestsAfter(method, attachError) {
+            var requests = [];
+            await withFakeServer(function(operation, connectionNumber, request) {
+                if (operation === OP_ATTACH) return attachError;
+                if (operation === OP_CREATE) requests.push(request);
+            }, async function(options) {
+                var failure;
+                var db = await promised(function(callback) { fb[method](options, callback); }).catch(function(err) { failure = err; });
+                assert.strictEqual(Boolean(failure), requests.length === 0);
+                if (db) await promised(function(callback) { db.detach(callback); });
+            });
+            return requests;
+        }
+        var shutdown = packet([OP_RESPONSE, 0, 0, 0, 0, 1, ISC_SHUTDOWN, 0]);
+        var unopenable = packet([OP_RESPONSE, 0, 0, 0, 0, 1, ISC_IO_ERROR, 1, ISC_IO_OPEN_ERROR, 0]);
+        var overwrite = Buffer.from([DPB_OVERWRITE, 1, 1]), keep = Buffer.from([DPB_OVERWRITE, 1, 0]);
+
+        assert.deepStrictEqual(await createRequestsAfter('attachOrCreate', shutdown), []);
+        var created = await createRequestsAfter('attachOrCreate', unopenable);
+        assert.strictEqual(created.length, 1);
+        assert.ok(created[0].includes(keep) && !created[0].includes(overwrite));
+        assert.ok((await createRequestsAfter('create'))[0].includes(overwrite));
     },
     'a lost connection fails the running query and reconnects, retrying when refused': async function() {
         await withFakeServer(function(operation, connectionNumber) {

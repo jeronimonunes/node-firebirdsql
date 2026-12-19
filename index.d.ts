@@ -188,7 +188,7 @@ declare namespace Firebird {
     connect(database: string | undefined, callback: Callback<void>): void;
     attach(options: AttachOptions, callback: Callback<Database>, db?: Database): void;
     detach(callback?: Callback<void>, force?: boolean): void;
-    createDatabase(options: AttachOptions, callback: Callback<Database>): void;
+    createDatabase(options: AttachOptions, callback: Callback<Database>, keepExisting?: boolean): void;
 
     startTransaction(callback: Callback<Transaction>): void;
     startTransaction(isolation: Isolation, callback: Callback<Transaction>): void;
