@@ -1,6 +1,6 @@
 {
-  "name": "firebirdsql",
-  "version": "0.2.0",
+  "name": "@jeronimonunes/firebirdsql",
+  "version": "0.3.0",
   "description": "Pure JavaScript and Asynchronous Firebird client for Node.js.",
   "keywords": [
     "firebird",
@@ -8,30 +8,35 @@
     "rdbms",
     "sql"
   ],
-  "homepage": "https://github.com/petersirka/firebirdsql",
+  "homepage": "https://github.com/jeronimonunes/node-firebirdsql#readme",
+  "bugs": "https://github.com/jeronimonunes/node-firebirdsql/issues",
   "repository": {
     "type": "git",
-    "url": "https://github.com/petersirka/firebirdsql"
+    "url": "git+https://github.com/jeronimonunes/node-firebirdsql.git"
   },
+  "license": "MPL-2.0",
   "author": {
     "name": "Henri Gourvest",
     "email": "hgourvest@gmail.com"
   },
   "contributors": [
     "Popa Marius Adrian <mapopa@gmail.com>",
-    "Peter Širka <petersirka@gmail.com>"
+    "Peter Širka <petersirka@gmail.com>",
+    "Jerônimo Nunes Rocha (https://github.com/jeronimonunes)"
   ],
   "main": "./lib",
   "types": "./index.d.ts",
-  "scripts": {
-    "test": "node test/regressions.js"
-  },
-  "licenses": [
-    {
-      "type": "MPL-2.0",
-      "url": "https://raw.githubusercontent.com/hgourvest/node-firebird/master/LICENSE"
-    }
+  "files": [
+    "lib",
+    "index.d.ts"
   ],
+  "scripts": {
+    "test": "node test/regressions.js",
+    "prepublishOnly": "npm test"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "@types/node": "^24.10.1"
   }
