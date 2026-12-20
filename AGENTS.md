@@ -19,7 +19,7 @@ The client only speaks wire protocol version 10 and sends the password in plain 
 
 - `lib/index.js`: protocol constants, public API and all protocol logic.
 - `lib/serialize.js`: binary readers/writers. `Xdr*` is the big-endian, 4-byte-aligned packet format; `Blr*` is the little-endian format for parameter blocks and message descriptions, embedded in packets with `addBlr`.
-- `lib/messages.js`: turns server error codes into text by looking them up in the binary `lib/firebird.msg`.
+- `lib/messages.js`: turns server error codes into text by looking them up in `lib/firebird-messages.js`, the message catalog of Firebird.
 - `index.d.ts`: handwritten types; update it together with the public API.
 
 ### Layers
@@ -50,4 +50,4 @@ Blob columns are returned as functions that, when called, open a separate transa
 
 ## Conventions
 
-The code is ES5 style (`var`, prototypes, callbacks). It must also work when bundled into a single file, where it may run in strict mode (hence `'use strict'` in every file of `lib`) and Node.js no longer hides its deprecation warnings. `lib/firebird.msg` is opened through `__dirname` and applications copy it next to their bundle, so keep its location and the way it is opened.
+The code is ES5 style (`var`, prototypes, callbacks). It must also work when bundled into a single file, where it may run in strict mode (hence `'use strict'` in every file of `lib`) and Node.js no longer hides its deprecation warnings. For the same reason, `lib` must not read files at run time: load data with `require`.

@@ -7,6 +7,7 @@ var Readable = require('stream').Readable;
 var globalsBeforeDriver = Object.getOwnPropertyNames(globalThis);
 var fb = require('../lib');
 var serialize = require('../lib/serialize.js');
+var messages = require('../lib/messages.js');
 var globalsAfterDriver = Object.getOwnPropertyNames(globalThis);
 
 function attachWithoutServer() {
@@ -594,6 +595,15 @@ var tests = {
         assert.strictEqual(readInt64(-1234567890123), -1234567890123n);
         assert.strictEqual(readInt64(Number.MAX_SAFE_INTEGER), BigInt(Number.MAX_SAFE_INTEGER));
         assert.strictEqual(readInt64(42), 42n);
+    },
+    'error messages include their parameters literally': function() {
+        assert.strictEqual(messages.lookupMessages([{ gdscode: ISC_IO_ERROR, params: ['open', '$&.fdb'] }]),
+            'I/O error during "open" operation for file "$&.fdb"');
+    },
+    'an error missing from the catalog is described by its code': function() {
+        var unknown = 335544320 + 9000;
+        assert.strictEqual(messages.lookupMessages([{ gdscode: ISC_LOGIN }, { gdscode: unknown, params: ['x', 1] }]),
+            messages.lookupMessages([{ gdscode: ISC_LOGIN }]) + ', Unknown Firebird error ' + unknown + ' (x, 1)');
     },
     'loading the driver creates no globals': function() {
         assert.deepStrictEqual(globalsAfterDriver, globalsBeforeDriver);
