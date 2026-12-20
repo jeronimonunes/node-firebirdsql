@@ -600,6 +600,14 @@ var tests = {
         assert.strictEqual(messages.lookupMessages([{ gdscode: ISC_IO_ERROR, params: ['open', '$&.fdb'] }]),
             'I/O error during "open" operation for file "$&.fdb"');
     },
+    'a parameter that looks like a placeholder is not replaced': function() {
+        assert.strictEqual(messages.lookupMessages([{ gdscode: ISC_IO_ERROR, params: ['a@2b', 'say "@1"'] }]),
+            'I/O error during "a@2b" operation for file "say "@1""');
+    },
+    'a placeholder without a parameter is kept': function() {
+        assert.strictEqual(messages.lookupMessages([{ gdscode: ISC_IO_ERROR, params: ['open'] }]),
+            'I/O error during "open" operation for file "@2"');
+    },
     'an error missing from the catalog is described by its code': function() {
         var unknown = 335544320 + 9000;
         assert.strictEqual(messages.lookupMessages([{ gdscode: ISC_LOGIN }, { gdscode: unknown, params: ['x', 1] }]),
