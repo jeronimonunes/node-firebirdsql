@@ -40,11 +40,15 @@ The code this fork starts from dates from October 2014. It has bugs that break i
 | `pool` changed the options object it received, so a connection attached later with it could not be closed. | The object is not changed. |
 | In projects tested with Jest, a failure to connect reached the callback as a successful result. | It is given as an error. |
 | `INSERT ... RETURNING` without a callback, or in `sequentially`, ended the process. | It works, and `sequentially` gives the row. |
+| A server error missing from the message catalog, common with servers newer than Firebird 2.5, could end the process with an uncaught exception. | The error reaches the callback, described by its code. |
+| Error messages came out wrong when a value in them contained text such as `$&` or `@2`. | Values appear as they are. |
+| Loading the library in strict mode, as in some bundles, threw an exception. | It loads in strict mode, and creates no global variables. |
 
 ### Additions
 
 - TypeScript types ([index.d.ts](index.d.ts)).
 - `BIGINT` values as native `bigint`, and support for `INT128`.
+- Support for [bundlers](#bundling), with no extra files to copy.
 - Regression tests that need no Firebird server, and integration tests that run against real servers in Docker.
 
 ## Installation
@@ -58,6 +62,12 @@ const Firebird = require('@jeronimonunes/firebirdsql');
 ```
 
 The unscoped `firebirdsql` package on npm is the original, without these fixes.
+
+### Bundling
+
+The library can be bundled into a single file for Node.js, for example with `esbuild --bundle --platform=node`.
+
+Up to 0.4.0, the error messages were in `lib/firebird.msg`, which had to be copied next to the bundle. That file no longer exists: when updating, remove the copy from your build.
 
 ## Server requirements
 
@@ -276,8 +286,8 @@ On Firebird 5:
 
 - `INSERT ... RETURNING` and `EXECUTE PROCEDURE` with output fail with `Cursor is not open`.
 - Values cannot be stored in `BOOLEAN` columns through parameters, not even `null`. Reading them works.
-- Some server errors, such as a duplicate key, end the process with an uncaught exception instead of reaching the callback.
-- Queries that return `DECFLOAT` or types with time zone also end the process. This includes `CURRENT_TIMESTAMP`; use `LOCALTIMESTAMP` instead.
+- Errors added after Firebird 2.5 have no text, only their code and values: `Unknown Firebird error 335545072 (("ID" = 1))`.
+- Queries that return `DECFLOAT` or types with time zone end the process with an uncaught exception. This includes `CURRENT_TIMESTAMP`; use `LOCALTIMESTAMP` instead.
 
 ## Development
 
