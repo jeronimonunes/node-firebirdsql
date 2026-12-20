@@ -50,4 +50,4 @@ Blob columns are returned as functions that, when called, open a separate transa
 
 ## Conventions
 
-The code is ES5 style (`var`, prototypes, callbacks) and uses the deprecated `new Buffer(...)`, hence the `DEP0005` warning when running it.
+The code is ES5 style (`var`, prototypes, callbacks). It must also work when bundled into a single file, where it may run in strict mode (hence `'use strict'` in every file of `lib`) and Node.js no longer hides its deprecation warnings. `lib/firebird.msg` is opened through `__dirname` and applications copy it next to their bundle, so keep its location and the way it is opened.

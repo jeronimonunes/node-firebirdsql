@@ -4,8 +4,10 @@ var assert = require('assert');
 var Events = require('events');
 var net = require('net');
 var Readable = require('stream').Readable;
+var globalsBeforeDriver = Object.getOwnPropertyNames(globalThis);
 var fb = require('../lib');
 var serialize = require('../lib/serialize.js');
+var globalsAfterDriver = Object.getOwnPropertyNames(globalThis);
 
 function attachWithoutServer() {
     var connection = Object.create(fb.Connection.prototype);
@@ -592,6 +594,9 @@ var tests = {
         assert.strictEqual(readInt64(-1234567890123), -1234567890123n);
         assert.strictEqual(readInt64(Number.MAX_SAFE_INTEGER), BigInt(Number.MAX_SAFE_INTEGER));
         assert.strictEqual(readInt64(42), 42n);
+    },
+    'loading the driver creates no globals': function() {
+        assert.deepStrictEqual(globalsAfterDriver, globalsBeforeDriver);
     },
 };
 
